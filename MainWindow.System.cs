@@ -48,7 +48,7 @@ public partial class MainWindow
         _sysTick++;
         SampleNetwork();
         await PollNotifications();
-        if (_sysTick % 600 == 0) UpdateStorageUsage();
+        if (_sysTick % 10 == 0) UpdateStorageUsage();
         Push(_hCpu, _cpuNow);
         Push(_hRam, _ramNow);
         Push(_hDisk, Math.Max(0, _diskNow));
@@ -66,23 +66,81 @@ public partial class MainWindow
         while (q.Count > Hist) q.Dequeue();
     }
 
-    static void Spark(System.Windows.Shapes.Polyline line, IEnumerable<double> data, double max, double w, double h)
+    static void Spark(System.Windows.Shapes.Polyline line, IEnumerable<double> data, double max, double w, double h,
+        bool animate = false, bool adaptiveRange = false, bool pulseWhenFlat = false)
     {
-        var arr = data.ToArray();
+        var arr = data.TakeLast(Hist).ToArray();
         var pts = new PointCollection();
-        if (arr.Length >= 2 && max > 0)
+        bool flatData = pulseWhenFlat && arr.Length > 0 && arr.All(value => value == arr[0]);
+        if (arr.Length > 0 && max > 0)
         {
             double inset = Math.Max(1.5, line.StrokeThickness);
             double plotWidth = Math.Max(0, w - inset * 2);
             double plotHeight = Math.Max(0, h - inset * 2);
-            for (int i = 0; i < arr.Length; i++)
+            double phase = Environment.TickCount64 / 1500d;
+
+            double minValue = 0;
+            double maxValue = max;
+            if (adaptiveRange)
             {
-                double x = inset + plotWidth - (arr.Length - 1 - i) * plotWidth / (Hist - 1);
-                double y = inset + plotHeight - Math.Clamp(arr[i] / max, 0, 1) * plotHeight;
+                double observedMin = arr.Min();
+                double observedMax = arr.Max();
+                double range = Math.Max(1, observedMax - observedMin);
+                double center = (observedMin + observedMax) / 2;
+                minValue = Math.Max(0, center - range / 2);
+                maxValue = Math.Min(max, center + range / 2);
+                if (maxValue - minValue < range)
+                {
+                    if (minValue <= 0) maxValue = Math.Min(max, range);
+                    else minValue = Math.Max(0, maxValue - range);
+                }
+            }
+
+            int firstSample = Hist - arr.Length;
+            double valueRange = Math.Max(double.Epsilon, maxValue - minValue);
+            for (int i = 0; i < Hist; i++)
+            {
+                int sampleIndex = Math.Clamp(i - firstSample, 0, arr.Length - 1);
+                double normalized = Math.Clamp((arr[sampleIndex] - minValue) / valueRange, 0, 1);
+                double x = inset + plotWidth * i / (Hist - 1);
+                double y = inset + plotHeight * (1 - normalized);
+                if (flatData)
+                    y = Math.Clamp(y + Math.Sin(i * 0.48 + phase) * 1.25, inset, h - inset);
                 pts.Add(new Point(x, y));
             }
         }
         line.Points = pts;
+        if (animate && arr.Length > 0)
+            AnimateSparkline(line, flatData);
+    }
+
+    static void AnimateSparkline(System.Windows.Shapes.Polyline line, bool pulseWhenFlat)
+    {
+        var scale = new ScaleTransform(0.96, 1);
+        var shift = new TranslateTransform(3, 0);
+        var transform = new TransformGroup();
+        transform.Children.Add(scale);
+        transform.Children.Add(shift);
+        line.RenderTransformOrigin = new Point(1, 0.5);
+        line.RenderTransform = transform;
+
+        var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+        TimeSpan duration = TimeSpan.FromMilliseconds(240);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.96, 1, duration) { EasingFunction = easing });
+        shift.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(3, 0, duration) { EasingFunction = easing });
+        if (pulseWhenFlat)
+        {
+            shift.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(1.25, -1.25, TimeSpan.FromMilliseconds(260))
+                {
+                    AutoReverse = true,
+                    EasingFunction = easing
+                });
+            line.BeginAnimation(UIElement.OpacityProperty,
+                new DoubleAnimation(0.78, 1, TimeSpan.FromMilliseconds(300)) { EasingFunction = easing });
+        }
     }
 
     static string FormatRate(double bytesPerSec)
@@ -115,9 +173,9 @@ public partial class MainWindow
         SysCpuPct.Text = $"{_cpuNow:F0}%";
         SysRamPct.Text = $"{_ramNow:F0}%";
         SysDiskPct.Text = _diskNow < 0 ? "—" : $"{_diskNow:F0}%";
-        Spark(CpuLine, _hCpu, 100, 78, 22);
-        Spark(RamLine, _hRam, 100, 78, 22);
-        Spark(DiskLine, _hDisk, 100, 78, 22);
+        Spark(CpuLine, _hCpu, 100, 78, 22, animate: true, adaptiveRange: true);
+        Spark(RamLine, _hRam, 100, 78, 22, animate: true, adaptiveRange: true);
+        Spark(DiskLine, _hDisk, 100, 78, 22, animate: true, adaptiveRange: true, pulseWhenFlat: true);
     }
 
     void UpdateStorageUsage()

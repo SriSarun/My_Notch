@@ -83,17 +83,12 @@ public partial class MainWindow : Window
         ApplyNotchStyle();
         ApplyInvisible();
         ApplyEdgeLight();
-        _ = EnsureHolidaysLoaded();
         _lastW = CollapsedWidth;
         Notch.Width = _lastW;
         Notch.Height = CollapsedHeight;
         UpdateNotchGeometry();
         RefreshCollapsed();
         StartupBtn.Content = IsStartup() ? "Startup: On" : "Startup: Off";
-        ShowTab(0);
-        PollVolume();
-        _ = LoadWeather();
-
         _fast = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         _fast.Tick += (_, _) => { UpdateEyes(); UpdateBars(); };
         _fast.Start();
@@ -104,7 +99,12 @@ public partial class MainWindow : Window
         _slow.Start();
 
         RegisterHotkey();
-        StartExtras();
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            PollVolume();
+            _ = LoadWeather();
+            StartExtras();
+        }));
         try { _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
         catch { }
         await RefreshMedia();
@@ -462,7 +462,8 @@ public partial class MainWindow : Window
                 button.Foreground = k == i ? Brushes.Black : Br("#E6E7EE");
             }
         }
-        if (i == 0) _ = InitBrightness();
+        if (i == 0)
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => _ = InitBrightness()));
         if (i == 6)
         {
             UpdateWorld();
@@ -624,11 +625,13 @@ public partial class MainWindow : Window
         var m = new MEMSTATUS { Length = (uint)Marshal.SizeOf<MEMSTATUS>() };
         GlobalMemoryStatusEx(ref m);
         _cpuNow = cpu;
-        _ramNow = m.Load;
+        _ramNow = m.TotalPhys > 0
+            ? Math.Clamp((double)(m.TotalPhys - m.AvailPhys) * 100 / m.TotalPhys, 0, 100)
+            : m.Load;
         SysCpuPct.Text = $"{cpu:F0}%";
-        SysRamPct.Text = $"{m.Load}%";
+        SysRamPct.Text = $"{_ramNow:F0}%";
         CpuPct.Text = $"{cpu:F0}%";
-        RamPct.Text = $"{m.Load}%";
+        RamPct.Text = $"{_ramNow:F0}%";
         CpuGauge.StrokeDashArray = GaugeDash(cpu);
         RamGauge.StrokeDashArray = GaugeDash(m.Load);
         DiskPct.Text = _diskNow < 0 ? "—" : $"{_diskNow:F0}%";
@@ -691,6 +694,8 @@ public partial class MainWindow : Window
     {
         _st.Theme = Math.Clamp(_st.Theme, 0, Themes.Length - 1);
         Resources["Accent"] = Br(Themes[_st.Theme]);
+        var accent = (Brush)Resources["Accent"];
+        foreach (var bar in _bars) bar.Fill = accent;
         ShowTab(_cur);
     }
 
@@ -727,22 +732,24 @@ public partial class MainWindow : Window
         if (width <= 0 || height <= 0) return;
 
         double earWidth = Math.Min(_open ? 16 : 10, width * 0.08);
-        double bottomRadius = Math.Min(22, Math.Min(height * 0.48, Math.Max(0, (width - 2 * earWidth) / 2)));
+        double bottomRadius = Math.Min(30, Math.Min(height, Math.Max(0, (width - 2 * earWidth) / 2)));
         double earHeight = Math.Min(Math.Min(height, 12), Math.Max(0, height - bottomRadius));
-        PathGeometry geometry = BuildNotchGeometry(width, height, earWidth, earHeight, bottomRadius);
+        PathGeometry geometry = BuildNotchGeometry(width, height, earWidth, earHeight, bottomRadius, _open);
         NotchContent.Clip = geometry;
         EdgeLightBorder.Clip = geometry;
         NotchBg.Data = geometry;
     }
 
-    static PathGeometry BuildNotchGeometry(double width, double height, double earWidth, double earHeight, double bottomRadius)
+    static PathGeometry BuildNotchGeometry(double width, double height, double earWidth, double earHeight, double bottomRadius, bool expanded)
     {
         if (width <= 0 || height <= 0) return new PathGeometry();
 
         earWidth = Math.Clamp(earWidth, 0, width * 0.5);
-        bottomRadius = Math.Clamp(bottomRadius, 0, Math.Min(height * 0.5, Math.Max(0, (width - 2 * earWidth) * 0.5)));
+        bottomRadius = Math.Clamp(bottomRadius, 0, Math.Min(height, Math.Max(0, (width - 2 * earWidth) * 0.5)));
         earHeight = Math.Clamp(earHeight, 0, Math.Max(0, height - bottomRadius));
         double bottomY = height - bottomRadius;
+        double topControlX = earWidth * (expanded ? 0.70 : 0.65);
+        double sideControlY = earHeight * (expanded ? 0.30 : 0.35);
         const double k = 0.55228475;
 
         var figure = new PathFigure
@@ -752,8 +759,8 @@ public partial class MainWindow : Window
             IsFilled = true
         };
         figure.Segments.Add(new BezierSegment(
-            new Point(earWidth * 0.65, 0),
-            new Point(earWidth, earHeight * 0.35),
+            new Point(topControlX, 0),
+            new Point(earWidth, sideControlY),
             new Point(earWidth, earHeight),
             isStroked: true) { IsSmoothJoin = true });
         figure.Segments.Add(new LineSegment(new Point(earWidth, bottomY), isStroked: true));
@@ -770,8 +777,8 @@ public partial class MainWindow : Window
             isStroked: true) { IsSmoothJoin = true });
         figure.Segments.Add(new LineSegment(new Point(width - earWidth, earHeight), isStroked: true));
         figure.Segments.Add(new BezierSegment(
-            new Point(width - earWidth, earHeight * 0.35),
-            new Point(width - earWidth * 0.65, 0),
+            new Point(width - earWidth, sideControlY),
+            new Point(width - topControlX, 0),
             new Point(width, 0),
             isStroked: true) { IsSmoothJoin = true });
 

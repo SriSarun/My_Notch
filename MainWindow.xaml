@@ -345,7 +345,7 @@
                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,0,0,0" Visibility="Collapsed"/>
 
 			<!-- Open: panel -->
-			<Grid x:Name="Pane" Width="710" Height="414" HorizontalAlignment="Center" VerticalAlignment="Top"
+			<Grid x:Name="Pane" Width="710" Height="444" HorizontalAlignment="Center" VerticalAlignment="Top"
                   Margin="0,12,0,0" Opacity="0" IsHitTestVisible="False" ClipToBounds="True">
 				<Grid.RowDefinitions>
 					<RowDefinition Height="Auto"/>
@@ -357,7 +357,7 @@
 				</Grid.RowDefinitions>
 
 				<!-- TOP HEADER BAR -->
-				<Grid Grid.Row="0" Margin="8,2,8,6">
+				<Grid Grid.Row="0" Margin="10,2,12,6">
 					<Grid.ColumnDefinitions>
 						<ColumnDefinition Width="Auto"/>
 						<ColumnDefinition Width="*"/>
@@ -377,12 +377,12 @@
 
 					<StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
 						<TextBlock x:Name="HeaderBatteryText" Text="" Foreground="#FFFFFF" FontSize="14"
-                                   FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0"/>
-						<Border x:Name="HeaderBatteryIcon" Background="#22C55E" CornerRadius="5" Width="18" Height="10" Margin="0,0,8,0">
+							FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+						<Border x:Name="HeaderBatteryIcon" Background="#22C55E" CornerRadius="5" Width="18" Height="10" Margin="0,0,10,0">
 							<TextBlock x:Name="HeaderBatteryBolt" Text="⚡" FontSize="6.5" Foreground="#09090B"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
 						</Border>
-						<Rectangle Width="1" Height="14" Fill="#27272A" Margin="0,0,6,0"/>
+						<Rectangle Width="1" Height="14" Fill="#27272A" Margin="0,0,8,0"/>
 						<Button Content="&#xE7C3;" ToolTip="Open Snipping Tool" Style="{StaticResource HeaderBtn}" Click="HeaderSnipping_Click"/>
 						<Button Content="&#xE8D2;" ToolTip="Copy screen text (OCR)" Style="{StaticResource HeaderBtn}" Click="Ocr_Click"/>
 						<Button x:Name="PinBtn" ToolTip="Pin Notch" Style="{StaticResource HeaderBtn}" Click="Pin_Click">
@@ -826,27 +826,33 @@
 						</Border>
 
 						<Border Grid.Row="0" Grid.Column="1" Style="{StaticResource Card}">
-							<StackPanel>
-								<TextBlock Text="NETWORK" Style="{StaticResource Cap}"/>
-								<TextBlock x:Name="WifiName" Text="--" FontSize="22" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis"/>
-								<TextBlock x:Name="WifiDetail" Foreground="#A1A1AA" Margin="0,2,0,8"/>
-								<Grid>
+							<Grid SnapsToDevicePixels="True" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+								<Grid.RowDefinitions>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="*"/>
+								</Grid.RowDefinitions>
+								<TextBlock Text="NETWORK" Style="{StaticResource Cap}" FontSize="14" Foreground="#C4C6D0"/>
+								<TextBlock Grid.Row="1" x:Name="WifiName" Text="--" FontSize="24" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis"/>
+								<TextBlock Grid.Row="2" x:Name="WifiDetail" FontSize="15" FontWeight="SemiBold" Foreground="#D4D4D8" Margin="0,2,0,8"/>
+								<Grid Grid.Row="3" MinHeight="24" VerticalAlignment="Bottom">
 									<Grid.ColumnDefinitions>
-										<ColumnDefinition Width="*"/>
-										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="1.1*"/>
+										<ColumnDefinition Width="0.9*"/>
 									</Grid.ColumnDefinitions>
-									<StackPanel Orientation="Horizontal">
-										<TextBlock Text="↓ " Foreground="#A1A1AA"/>
-										<TextBlock x:Name="NetDownText" Text="0 KB/s" Margin="0,0,6,0"/>
-										<Polyline x:Name="DownLine" Style="{StaticResource SystemSparkline}" Width="50" Height="18" Margin="8,0,0,0" VerticalAlignment="Center"/>
+									<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+										<TextBlock Text="↓ " FontSize="15" FontWeight="SemiBold" Foreground="#C4C6D0"/>
+										<TextBlock x:Name="NetDownText" Text="0 KB/s" MinWidth="72" FontSize="15" FontWeight="SemiBold" Foreground="#F4F4F5" TextWrapping="NoWrap" TextTrimming="None" Margin="0,0,10,0"/>
+										<Polyline x:Name="DownLine" Style="{StaticResource SystemSparkline}" Width="50" Height="18" Margin="12,0,0,0" VerticalAlignment="Center"/>
 									</StackPanel>
-									<StackPanel Grid.Column="1" Orientation="Horizontal">
-										<TextBlock Text="↑ " Foreground="#A1A1AA"/>
-										<TextBlock x:Name="NetUpText" Text="0 KB/s" Margin="0,0,6,0"/>
-										<Polyline x:Name="UpLine" Style="{StaticResource SystemSparkline}" Width="50" Height="18" Margin="8,0,0,0" VerticalAlignment="Center"/>
+									<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+										<TextBlock Text="↑ " FontSize="15" FontWeight="SemiBold" Foreground="#C4C6D0"/>
+										<TextBlock x:Name="NetUpText" Text="0 KB/s" MinWidth="72" FontSize="15" FontWeight="SemiBold" Foreground="#F4F4F5" TextWrapping="NoWrap" TextTrimming="None" Margin="0,0,10,0"/>
+										<Polyline x:Name="UpLine" Style="{StaticResource SystemSparkline}" Width="50" Height="18" Margin="12,0,0,0" VerticalAlignment="Center"/>
 									</StackPanel>
 								</Grid>
-							</StackPanel>
+							</Grid>
 						</Border>
 
 						<Border Grid.Row="1" Grid.Column="0" Style="{StaticResource Card}">
@@ -858,21 +864,21 @@
 										<TextBlock x:Name="SysCpuPct" Text="0%" FontSize="18" FontWeight="Bold" Foreground="#FFFFFF"/>
 										<TextBlock Text="CPU" Foreground="#8C8E9A" Margin="5,0,0,2" VerticalAlignment="Bottom"/>
 									</StackPanel>
-									<Polyline x:Name="CpuLine" Style="{StaticResource SystemSparkline}" Width="78" Height="22" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+									<Polyline x:Name="CpuLine" Style="{StaticResource SystemSparkline}" Width="78" Height="22" HorizontalAlignment="Left" Margin="0,6,0,0"/>
 								</StackPanel>
 									<StackPanel Margin="0,0,10,0">
 									<StackPanel Orientation="Horizontal">
 										<TextBlock x:Name="SysRamPct" Text="0%" FontSize="18" FontWeight="Bold" Foreground="#FFFFFF"/>
 										<TextBlock Text="RAM" Foreground="#8C8E9A" Margin="5,0,0,2" VerticalAlignment="Bottom"/>
 									</StackPanel>
-									<Polyline x:Name="RamLine" Style="{StaticResource SystemSparkline}" Width="78" Height="22" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+									<Polyline x:Name="RamLine" Style="{StaticResource SystemSparkline}" Width="78" Height="22" HorizontalAlignment="Left" Margin="0,6,0,0"/>
 								</StackPanel>
 									<StackPanel Margin="0,0,10,0">
 									<StackPanel Orientation="Horizontal">
 										<TextBlock x:Name="SysDiskPct" Text="0%" FontSize="18" FontWeight="Bold" Foreground="#FFFFFF"/>
 										<TextBlock Text="Disk" Foreground="#8C8E9A" Margin="5,0,0,2" VerticalAlignment="Bottom"/>
 									</StackPanel>
-									<Polyline x:Name="DiskLine" Style="{StaticResource SystemSparkline}" Width="78" Height="22" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+									<Polyline x:Name="DiskLine" Style="{StaticResource SystemSparkline}" Width="78" Height="22" HorizontalAlignment="Left" Margin="0,6,0,0"/>
 								</StackPanel>
 								</StackPanel>
 							</StackPanel>
@@ -894,10 +900,10 @@
 									<Slider x:Name="VolSlider2" Grid.Column="1" Minimum="0" Maximum="100" ValueChanged="Vol_Changed" VerticalAlignment="Center" Margin="4,0"/>
 									<Button Grid.Column="2" Style="{StaticResource Pill}" Content="Mute" Click="Mute_Click" Margin="6,0,0,0"/>
 								</Grid>
-								<WrapPanel>
-									<Button Style="{StaticResource Pill}" Content="Volume mixer" Click="Mixer_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Sound settings" Click="SoundSettings_Click"/>
-								</WrapPanel>
+								<StackPanel Orientation="Horizontal">
+									<Button Style="{StaticResource Pill}" Content="Volume mixer" Click="Mixer_Click" Padding="8,4"/>
+									<Button Style="{StaticResource Pill}" Content="Sound settings" Click="SoundSettings_Click" Padding="8,4"/>
+								</StackPanel>
 							</StackPanel>
 						</Border>
 
@@ -914,12 +920,12 @@
 									<TextBlock x:Name="ArtistText" Foreground="#A3A5B1" FontSize="12" TextTrimming="CharacterEllipsis"/>
 								</StackPanel>
 								<StackPanel x:Name="MusicVisualizer" Grid.Column="1" Orientation="Horizontal" Height="32" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
-									<Rectangle x:Name="Bar0" Width="5" Height="4" Margin="0,0,4,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
-									<Rectangle x:Name="Bar1" Width="5" Height="4" Margin="0,0,4,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
-									<Rectangle x:Name="Bar2" Width="5" Height="4" Margin="0,0,4,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
-									<Rectangle x:Name="Bar3" Width="5" Height="4" Margin="0,0,4,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
-									<Rectangle x:Name="Bar4" Width="5" Height="4" Margin="0,0,4,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
-									<Rectangle x:Name="Bar5" Width="5" Height="4" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
+									<Rectangle x:Name="Bar0" Width="6" Height="4" Margin="0,0,5,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
+									<Rectangle x:Name="Bar1" Width="6" Height="4" Margin="0,0,5,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
+									<Rectangle x:Name="Bar2" Width="6" Height="4" Margin="0,0,5,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
+									<Rectangle x:Name="Bar3" Width="6" Height="4" Margin="0,0,5,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
+									<Rectangle x:Name="Bar4" Width="6" Height="4" Margin="0,0,5,0" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
+									<Rectangle x:Name="Bar5" Width="6" Height="4" VerticalAlignment="Bottom" Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
 								</StackPanel>
 								<StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
 									<Button Style="{StaticResource Pill}" Content="Prev" Click="Prev_Click"/>
@@ -1093,7 +1099,7 @@
 
 				<!-- BOTTOM ICON DOCK -->
 				<Border Grid.Row="2" Background="#111215" BorderBrush="#23252C" BorderThickness="1"
-                        CornerRadius="20" Padding="6,3" HorizontalAlignment="Center" Margin="0,12,0,20">
+                        CornerRadius="20" Padding="6,3" HorizontalAlignment="Center" Margin="0,20,0,14">
 					<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
 						<Button x:Name="T0" Content="&#xE80F;" ToolTip="Home: music, focus, performance and quick controls" Style="{StaticResource DockBtnActive}" Tag="0" Click="DockTab_Click"/>
 						<Button x:Name="T8" Content="&#xE770;" ToolTip="System: battery, network, performance and audio" Style="{StaticResource DockBtn}" Tag="8" Click="DockTab_Click"/>
@@ -1109,8 +1115,8 @@
 				</Border>
 			</Grid>
 		</Grid>
-		<Border x:Name="EdgeLightBorder" Margin="1" BorderThickness="1.5"
-				BorderBrush="{DynamicResource Accent}" CornerRadius="0,0,22,22"
+						<Border x:Name="EdgeLightBorder" Margin="1" BorderThickness="1.5"
+								BorderBrush="{DynamicResource Accent}" CornerRadius="0,0,30,30"
 				Background="Transparent" Opacity="0" IsHitTestVisible="False"/>
 		</Grid>
 	</Border>

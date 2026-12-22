@@ -593,7 +593,7 @@ public partial class MainWindow
             .ToList();
         if (holidays.Count == 0) return null;
 
-        return string.Join("\n\n", holidays.Select(holiday =>
+        return string.Join("\n", holidays.Select(holiday =>
         {
             int days = (holiday.Date.Date - DateTime.Today).Days;
             string countdown = days switch
