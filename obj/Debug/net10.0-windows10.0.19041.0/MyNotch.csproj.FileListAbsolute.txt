@@ -38,4 +38,12 @@ C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\validation-debug\MyNotch.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\validation-debug\MyNotch.pdb
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\validation-debug\Microsoft.Windows.SDK.NET.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\validation-debug\WinRT.Runtime.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\Debug\net10.0-windows10.0.19041.0\MyNotch.sourcelink.json
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\MyNotch.exe
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\MyNotch.deps.json
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\MyNotch.runtimeconfig.json
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\MyNotch.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\MyNotch.pdb
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\Microsoft.Windows.SDK.NET.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\WinRT.Runtime.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\MyNotch.exe
