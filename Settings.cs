@@ -132,4 +132,7 @@ public class Settings
             Trace.TraceError($"Could not write settings error log: {logException}");
         }
     }
+
+    internal static void LogClipboardError(string operation, Exception exception) =>
+        LogPersistenceError($"clipboard {operation}", exception);
 }

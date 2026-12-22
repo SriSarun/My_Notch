@@ -314,11 +314,49 @@ public partial class MainWindow
 
     void Mixer_Click(object sender, RoutedEventArgs e)
     {
+        MixerBatteryCard.Visibility = Visibility.Collapsed;
+        MixerNetworkCard.Visibility = Visibility.Collapsed;
+        MixerPerformanceCard.Visibility = Visibility.Collapsed;
+        MixerVolumeCard.Visibility = Visibility.Collapsed;
+        TabSystem.RowDefinitions[0].Height = GridLength.Auto;
+        TabSystem.RowDefinitions[1].Height = new GridLength(0);
+        Grid.SetRow(MixerOverlay, 0);
+        Grid.SetRowSpan(MixerOverlay, 1);
         MixerOverlay.Visibility = Visibility.Visible;
         BuildMixer();
+        PollVolume();
     }
 
-    void MixerClose_Click(object sender, RoutedEventArgs e) => MixerOverlay.Visibility = Visibility.Collapsed;
+    void MixerClose_Click(object sender, RoutedEventArgs e)
+    {
+        MixerOverlay.Visibility = Visibility.Collapsed;
+        Grid.SetRowSpan(MixerOverlay, 2);
+        TabSystem.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+        TabSystem.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
+        MixerBatteryCard.Visibility = Visibility.Visible;
+        MixerNetworkCard.Visibility = Visibility.Visible;
+        MixerPerformanceCard.Visibility = Visibility.Visible;
+        MixerVolumeCard.Visibility = Visibility.Visible;
+    }
+
+    static readonly Dictionary<string, string> MixerFriendlyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["RtkUWP_RS5"] = "Realtek Audio Console",
+        ["msedge"] = "Microsoft Edge",
+        ["chrome"] = "Google Chrome",
+        ["spotify"] = "Spotify"
+    };
+
+    static string FriendlyMixerName(string rawName)
+    {
+        string processName = Path.GetFileNameWithoutExtension(rawName).Trim();
+        if (MixerFriendlyNames.TryGetValue(processName, out string? friendly)) return friendly;
+        string cleaned = Regex.Replace(processName, @"(?<=[a-z])(?=[A-Z])|[_\-]+", " ");
+        cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
+        return string.IsNullOrWhiteSpace(cleaned)
+            ? "Unknown app"
+            : System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(cleaned.ToLowerInvariant());
+    }
 
     void BuildMixer()
     {
@@ -339,46 +377,174 @@ public partial class MainWindow
                 var c2 = (IAudioSessionControl2)ctl;
                 var vol = (ISimpleAudioVolume)ctl;
                 c2.GetProcessId(out uint pid);
-                string name = "System sounds";
+                string rawName = "System sounds";
+                ImageSource? icon = null;
                 if (pid != 0)
                 {
-                    try { name = Process.GetProcessById((int)pid).ProcessName; }
+                    try
+                    {
+                        using var app = Process.GetProcessById((int)pid);
+                        rawName = app.ProcessName;
+                        icon = GetMixerIcon(app.MainModule?.FileName);
+                    }
                     catch { continue; }
                 }
                 vol.GetMasterVolume(out float v);
-                AddMixerRow(name, v, vol);
+                AddMixerRow(FriendlyMixerName(rawName), rawName, v, vol, icon);
                 shown++;
             }
             if (shown == 0)
-                MixerPanel.Children.Add(new TextBlock { Text = "No app is using sound right now. Start music or a video, then open the mixer again." });
+                AddMixerMessage("No app is using sound right now. Start music or a video, then open the mixer again.");
         }
         catch (Exception ex)
         {
-            MixerPanel.Children.Add(new TextBlock { Text = "Mixer unavailable: " + ex.Message, TextWrapping = TextWrapping.Wrap });
+            AddMixerMessage("Mixer unavailable: " + ex.Message);
         }
     }
 
-    void AddMixerRow(string name, float level, ISimpleAudioVolume vol)
+    void AddMixerMessage(string message)
     {
-        var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        MixerPanel.Children.Add(new Border
+        {
+            Background = Br("#111216"),
+            BorderBrush = Br("#1E2026"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = new TextBlock
+            {
+                Text = message,
+                Foreground = Br("#A1A1AA"),
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap
+            }
+        });
+    }
+
+    void AddMixerRow(string name, string rawName, float level, ISimpleAudioVolume vol, ImageSource? appIcon)
+    {
+        var row = new Grid { MinHeight = 34 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(138) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
-        var label = new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        var pct = new TextBlock { Text = $"{level * 100:F0}%", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        var slider = new Slider { Minimum = 0, Maximum = 100, Value = level * 100, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+
+        FrameworkElement iconContent = appIcon != null
+            ? new Image { Source = appIcon, Width = 20, Height = 20, Stretch = Stretch.Uniform }
+            : new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(name) ? "♪" : name[..1].ToUpperInvariant(),
+                Foreground = Br("#F4F4F5"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        var icon = new Border
+        {
+            Width = 26,
+            Height = 26,
+            Background = Br("#202127"),
+            CornerRadius = new CornerRadius(7),
+            Child = iconContent,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var label = new TextBlock
+        {
+            Text = name,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = rawName
+        };
+        var pct = new TextBlock
+        {
+            Text = $"{level * 100:F0}%",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Br("#F4F4F5"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var slider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = level * 100,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 8, 0),
+            Style = (Style)FindResource("MixerSlider")
+        };
         slider.ValueChanged += (s, ev) =>
         {
-            var g = Guid.Empty;
-            vol.SetMasterVolume((float)(ev.NewValue / 100), ref g);
-            pct.Text = $"{ev.NewValue:F0}%";
+            try
+            {
+                var g = Guid.Empty;
+                vol.SetMasterVolume((float)(ev.NewValue / 100), ref g);
+                pct.Text = $"{ev.NewValue:F0}%";
+            }
+            catch
+            {
+                slider.IsEnabled = false;
+                pct.Text = "—";
+            }
         };
-        Grid.SetColumn(slider, 1);
-        Grid.SetColumn(pct, 2);
+        Grid.SetColumn(icon, 0);
+        Grid.SetColumn(label, 1);
+        Grid.SetColumn(slider, 2);
+        Grid.SetColumn(pct, 3);
+        row.Children.Add(icon);
         row.Children.Add(label);
         row.Children.Add(slider);
         row.Children.Add(pct);
-        MixerPanel.Children.Add(row);
+
+        MixerPanel.Children.Add(new Border
+        {
+            Background = Br("#111216"),
+            BorderBrush = Br("#1E2026"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 0, 0, 6),
+            Child = row
+        });
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ShellFileInfo
+    {
+        public IntPtr Icon;
+        public int IconIndex;
+        public uint Attributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string DisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string TypeName;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SHGetFileInfo(string path, uint attributes, ref ShellFileInfo info, uint size, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool DestroyIcon(IntPtr icon);
+
+    static ImageSource? GetMixerIcon(string? executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath)) return null;
+        try
+        {
+            var info = new ShellFileInfo();
+            IntPtr result = SHGetFileInfo(executablePath, 0, ref info,
+                (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100 | 0x1);
+            if (result == IntPtr.Zero || info.Icon == IntPtr.Zero) return null;
+            try
+            {
+                var bitmap = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                    info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(24, 24));
+                bitmap.Freeze();
+                return bitmap;
+            }
+            finally { DestroyIcon(info.Icon); }
+        }
+        catch { return null; }
     }
 
     // =====================================================

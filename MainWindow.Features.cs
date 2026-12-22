@@ -1,15 +1,162 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
+
 namespace MyNotch;
 
 class ClipItem
 {
+    public string Kind = "Text";
     public string Text = "";
-    public bool Pinned;
-    public override string ToString()
+    public string MediaPath = "";
+    public string CachePath = "";
+    public string ContentKey = "";
+    public long SizeBytes;
+    public bool Pinned { get; set; }
+    public System.Windows.Media.ImageSource? Thumbnail { get; set; }
+
+    public string SearchText => $"{Text} {MediaPath}";
+
+    public string DisplayText
     {
-        var t = Text.Replace("\r", " ").Replace("\n", " ");
-        if (t.Length > 44) t = t[..44] + "...";
-        return (Pinned ? "[pin] " : "") + t;
+        get
+        {
+            if (Kind == "Image" && Thumbnail != null) return "";
+            string title = Kind switch
+            {
+                "Image" => "Image",
+                "Video" => Path.GetFileName(MediaPath),
+                _ => Text.Replace("\r", " ").Replace("\n", " ")
+            };
+            if (title.Length > 44) title = title[..44] + "...";
+            return Kind is "Text" or "Link" ? title : $"[{Kind}] {title}";
+        }
     }
+
+    public override string ToString() => DisplayText;
+}
+
+record PinnedClipSnapshot(string Kind, string Text, string MediaPath, string CachePath, string ContentKey, long SizeBytes);
+
+sealed class NoteChecklistItem : INotifyPropertyChanged
+{
+    string _text = "";
+    bool _done;
+
+    public string Text
+    {
+        get => _text;
+        set => SetField(ref _text, value ?? "");
+    }
+
+    public bool Done
+    {
+        get => _done;
+        set => SetField(ref _done, value);
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        return true;
+    }
+}
+
+sealed class NoteItem : INotifyPropertyChanged
+{
+    string _id = Guid.NewGuid().ToString("N");
+    string _title = "Untitled note";
+    string _body = "";
+    bool _isPinned;
+    DateTime _createdAt = DateTime.UtcNow;
+    DateTime _updatedAt = DateTime.UtcNow;
+    ObservableCollection<NoteChecklistItem> _checklist = new();
+
+    public string Id { get => _id; set => SetField(ref _id, value ?? Guid.NewGuid().ToString("N")); }
+    public string Title { get => _title; set => SetField(ref _title, value ?? ""); }
+    public string Body { get => _body; set => SetField(ref _body, value ?? ""); }
+    public bool IsPinned { get => _isPinned; set => SetField(ref _isPinned, value); }
+    public DateTime CreatedAt { get => _createdAt; set => SetField(ref _createdAt, value); }
+    public DateTime UpdatedAt
+    {
+        get => _updatedAt;
+        set
+        {
+            if (SetField(ref _updatedAt, value)) OnPropertyChanged(nameof(DateLabel));
+        }
+    }
+
+    public ObservableCollection<NoteChecklistItem> Checklist
+    {
+        get => _checklist;
+        set
+        {
+            if (ReferenceEquals(_checklist, value)) return;
+            _checklist.CollectionChanged -= Checklist_CollectionChanged;
+            foreach (NoteChecklistItem oldItem in _checklist) oldItem.PropertyChanged -= ChecklistItem_PropertyChanged;
+            _checklist = value ?? new ObservableCollection<NoteChecklistItem>();
+            _checklist.CollectionChanged += Checklist_CollectionChanged;
+            foreach (NoteChecklistItem item in _checklist) item.PropertyChanged += ChecklistItem_PropertyChanged;
+            OnPropertyChanged(nameof(Checklist));
+            OnPropertyChanged(nameof(HasChecklist));
+            OnPropertyChanged(nameof(Summary));
+        }
+    }
+
+    [JsonIgnore]
+    public bool HasChecklist => Checklist.Count > 0;
+
+    [JsonIgnore]
+    public string DateLabel => UpdatedAt.ToLocalTime().ToString("MMM d");
+
+    [JsonIgnore]
+    public string Summary
+    {
+        get
+        {
+            if (Checklist.Count > 0) return $"{Checklist.Count(item => item.Done)}/{Checklist.Count} done";
+            string preview = string.Join(" ", Body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            if (string.IsNullOrWhiteSpace(preview)) return "No preview yet";
+            return preview.Length > 62 ? preview[..62] + "..." : preview;
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public NoteItem() => _checklist.CollectionChanged += Checklist_CollectionChanged;
+
+    void Checklist_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.OldItems != null)
+            foreach (NoteChecklistItem item in e.OldItems) item.PropertyChanged -= ChecklistItem_PropertyChanged;
+        if (e.NewItems != null)
+            foreach (NoteChecklistItem item in e.NewItems) item.PropertyChanged += ChecklistItem_PropertyChanged;
+        OnPropertyChanged(nameof(HasChecklist));
+        OnPropertyChanged(nameof(Summary));
+    }
+
+    void ChecklistItem_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NoteChecklistItem.Done)) OnPropertyChanged(nameof(Summary));
+    }
+
+    bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+        field = value;
+        OnPropertyChanged(propertyName);
+        if (propertyName == nameof(Body)) OnPropertyChanged(nameof(Summary));
+        return true;
+    }
+
+    void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }
 
 class ShelfItem
@@ -71,7 +218,7 @@ public partial class MainWindow
         {
             UnregisterHotKey(hwnd, 1);
             UnregisterHotKey(hwnd, 2);
-            HwndSource.FromHwnd(hwnd)?.RemoveHook(WndProc);
+            DetachClipboardListener();
         }
 
         Notch.Visibility = Visibility.Collapsed;
@@ -84,16 +231,20 @@ public partial class MainWindow
     // =====================================================
     void PollVolume()
     {
-        if (VolSlider.IsMouseCaptureWithin || VolSlider2.IsMouseCaptureWithin) return;
+        if (VolSlider.IsMouseCaptureWithin || VolSlider2.IsMouseCaptureWithin || MixerMasterSlider.IsMouseCaptureWithin) return;
         _suppress = true;
         try
         {
             double v = Audio.GetVolume() * 100;
             VolSlider.Value = v;
             VolSlider2.Value = v;
+            MixerMasterSlider.Value = v;
             VolumeValueText.Text = $"{v:F0}%";
             SysVolPct.Text = $"{v:F0}%";
-            HomeMuteBtn.Content = Audio.GetMute() ? "Unmute sound" : "Mute sound";
+            MixerMasterPercent.Text = $"{v:F0}%";
+            bool muted = Audio.GetMute();
+            HomeMuteBtn.Content = muted ? "Unmute sound" : "Mute sound";
+            MixerMasterMuteBtn.Content = muted ? "Unmute" : "Mute";
         }
         finally { _suppress = false; }
     }
@@ -101,15 +252,27 @@ public partial class MainWindow
     void Vol_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppress || !IsLoaded) return;
-        double v = e.NewValue;
+        ApplyMasterVolume(e.NewValue);
+    }
+
+    void MixerMaster_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppress || !IsLoaded) return;
+        ApplyMasterVolume(e.NewValue);
+    }
+
+    void ApplyMasterVolume(double v)
+    {
         Audio.SetVolume((float)(v / 100));
         _suppress = true;
         try
         {
             VolSlider.Value = v;
             VolSlider2.Value = v;
+            MixerMasterSlider.Value = v;
             VolumeValueText.Text = $"{v:F0}%";
             SysVolPct.Text = $"{v:F0}%";
+            MixerMasterPercent.Text = $"{v:F0}%";
         }
         finally { _suppress = false; }
     }
@@ -216,6 +379,7 @@ public partial class MainWindow
     void HomeMute_Click(object sender, RoutedEventArgs e)
     {
         bool muted = Audio.ToggleMute();
+        PollVolume();
         HomeMuteBtn.Content = muted ? "Unmute sound" : "Mute sound";
         ShowBanner("Sound", 3, muted ? "Muted" : "On", muted ? "🔇" : "🔊");
     }
@@ -243,7 +407,15 @@ public partial class MainWindow
     void Mute_Click(object sender, RoutedEventArgs e)
     {
         bool m = Audio.ToggleMute(0);
+        PollVolume();
         ShowBanner("Speakers", 3, m ? "Muted" : "On", m ? "🔇" : "🔊");
+    }
+
+    void MixerMasterMute_Click(object sender, RoutedEventArgs e)
+    {
+        bool muted = Audio.ToggleMute(0);
+        PollVolume();
+        ShowBanner("Speakers", 3, muted ? "Muted" : "On", muted ? "🔇" : "🔊");
     }
 
     void Mic_Click(object sender, RoutedEventArgs e)
@@ -290,54 +462,311 @@ public partial class MainWindow
     // Clipboard history
     // =====================================================
     readonly List<ClipItem> _clips = new();
-    string _lastClip = "";
     uint _lastClipboardSequence;
+    bool _clipboardCaptureInProgress;
+    bool _clipboardCapturePending;
+    bool _clipboardSeedPending;
+    const string PinnedClipPrefix = "MyNotchClip:v1:";
+    static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v"
+    };
+    static string ClipboardCacheDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "clipboard");
 
     void PollClipboard()
     {
-        uint sequence = GetClipboardSequenceNumber();
-        if (sequence == _lastClipboardSequence) return;
+        if (GetClipboardSequenceNumber() != _lastClipboardSequence)
+            QueueClipboardCapture();
+    }
+
+    void QueueClipboardCapture(bool seed = false)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => QueueClipboardCapture(seed)));
+            return;
+        }
+        if (_clipboardCaptureInProgress)
+        {
+            _clipboardCapturePending = true;
+            _clipboardSeedPending |= seed;
+            return;
+        }
+        _ = CaptureClipboardWithRetryAsync(seed);
+    }
+
+    async Task CaptureClipboardWithRetryAsync(bool seed = false)
+    {
+        if (_clipboardCaptureInProgress) return;
+        _clipboardCaptureInProgress = true;
+        Exception? lastError = null;
         try
         {
-            var d = Clipboard.GetDataObject();
-            if (d == null || d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing"))
+            for (int attempt = 0; attempt < 5; attempt++)
             {
-                _lastClipboardSequence = sequence;
-                return;
-            }
-
-            if (Clipboard.ContainsText())
-            {
-                var t = Clipboard.GetText();
-                _lastClipboardSequence = sequence;
-                if (string.IsNullOrWhiteSpace(t)) return;
-                if (t != _lastClip)
+                uint sequence = GetClipboardSequenceNumber();
+                if (!seed && sequence == _lastClipboardSequence) return;
+                try
                 {
-                    _lastClip = t;
-                    var ex = _clips.FirstOrDefault(c => c.Text == t);
-                    if (ex != null) _clips.Remove(ex); else ex = new ClipItem { Text = t };
-                    _clips.Insert(0, ex);
-                    while (_clips.Count > 60)
+                    IDataObject? data = Clipboard.GetDataObject();
+                    if (data == null || data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing"))
                     {
-                        var last = _clips.LastOrDefault(c => !c.Pinned);
-                        if (last == null) break;
-                        _clips.Remove(last);
+                        _lastClipboardSequence = sequence;
+                        return;
                     }
-                    RefreshClips();
+
+                    if (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text))
+                    {
+                        string text = Clipboard.GetText();
+                        if (GetClipboardSequenceNumber() != sequence) continue;
+                        _lastClipboardSequence = sequence;
+                        if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            string kind = IsLink(text) ? "Link" : "Text";
+                            AddClip(new ClipItem { Kind = kind, Text = text, ContentKey = kind + ":" + text });
+                            if (!seed) ShowBanner("Copied", 3, kind, "📋");
+                        }
+                        return;
+                    }
+
+                    if (data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        System.Collections.Specialized.StringCollection files = Clipboard.GetFileDropList();
+                        if (GetClipboardSequenceNumber() != sequence) continue;
+                        foreach (string path in files.Cast<string>())
+                        {
+                            if (!VideoExtensions.Contains(Path.GetExtension(path))) continue;
+                            long size = 0;
+                            try { if (File.Exists(path)) size = new FileInfo(path).Length; }
+                            catch (Exception ex) { Settings.LogClipboardError("video metadata read", ex); }
+                            string fullPath = Path.GetFullPath(path);
+                            AddClip(new ClipItem
+                            {
+                                Kind = "Video",
+                                Text = fullPath,
+                                MediaPath = fullPath,
+                                ContentKey = "Video:" + fullPath,
+                                SizeBytes = size
+                            });
+                        }
+                        _lastClipboardSequence = sequence;
+                        if (!seed && files.Cast<string>().Any(path => VideoExtensions.Contains(Path.GetExtension(path))))
+                            ShowBanner("Copied", 3, "Video", "📋");
+                        return;
+                    }
+
+                    if (HasClipboardImage(data))
+                    {
+                        BitmapSource? image = ReadClipboardImage(data);
+                        if (image == null) throw new InvalidDataException("The clipboard image format could not be decoded.");
+                        if (GetClipboardSequenceNumber() != sequence) continue;
+                        byte[] png = EncodeClipboardImage(image);
+                        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png));
+                        string cachePath = SaveClipboardImage(png);
+                        if (GetClipboardSequenceNumber() != sequence)
+                        {
+                            DeleteClipboardCacheFile(cachePath);
+                            continue;
+                        }
+                        AddClip(new ClipItem
+                        {
+                            Kind = "Image",
+                            Text = "Image",
+                            CachePath = cachePath,
+                            ContentKey = "Image:" + key,
+                            SizeBytes = png.Length
+                        });
+                        _lastClipboardSequence = sequence;
+                        if (!seed) ShowBanner("Copied", 3, "Image", "📋");
+                        return;
+                    }
+
+                    _lastClipboardSequence = sequence;
+                    return;
                 }
-                ShowBanner("Copied", 3, IsLink(t) ? "Link" : "Text", "📋");
-                return;
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    if (attempt < 4) await Task.Delay(60 * (attempt + 1));
+                }
             }
 
-            string? copiedKind = d.GetDataPresent(DataFormats.Bitmap)
-                || d.GetDataPresent(DataFormats.Dib)
-                || d.GetDataPresent("PNG")
-                    ? "Image"
-                    : d.GetDataPresent(DataFormats.FileDrop) ? "Files" : null;
-            _lastClipboardSequence = sequence;
-            if (copiedKind != null) ShowBanner("Copied", 3, copiedKind, "📋");
+            if (lastError != null) Settings.LogClipboardError("read", lastError);
         }
-        catch { }
+        finally
+        {
+            _clipboardCaptureInProgress = false;
+            if (_clipboardCapturePending)
+            {
+                bool seedPending = _clipboardSeedPending;
+                _clipboardCapturePending = false;
+                _clipboardSeedPending = false;
+                QueueClipboardCapture(seedPending);
+            }
+        }
+    }
+
+    static bool HasClipboardImage(IDataObject data) =>
+        data.GetDataPresent(DataFormats.Bitmap) || data.GetDataPresent(DataFormats.Dib) || data.GetDataPresent("PNG");
+
+    static BitmapSource? ReadClipboardImage(IDataObject data)
+    {
+        if (data.GetDataPresent("PNG"))
+        {
+            BitmapSource? png = DecodeClipboardImagePayload(data.GetData("PNG"));
+            if (png != null) return png;
+        }
+        if (data.GetDataPresent(DataFormats.Bitmap))
+        {
+            BitmapSource? bitmap = DecodeClipboardImagePayload(data.GetData(DataFormats.Bitmap));
+            if (bitmap != null) return bitmap;
+        }
+        if (data.GetDataPresent(DataFormats.Dib))
+        {
+            BitmapSource? dib = DecodeClipboardDibPayload(data.GetData(DataFormats.Dib));
+            if (dib != null) return dib;
+        }
+        return Clipboard.GetImage();
+    }
+
+    static BitmapSource? DecodeClipboardDibPayload(object? payload)
+    {
+        byte[]? dib = GetClipboardImageBytes(payload);
+        if (dib == null || dib.Length < 12) return null;
+
+        try
+        {
+            uint headerSize = BitConverter.ToUInt32(dib, 0);
+            int paletteBytes;
+            int externalMaskBytes = 0;
+            if (headerSize == 12)
+            {
+                ushort bitCount = BitConverter.ToUInt16(dib, 10);
+                int colors = bitCount <= 8 ? 1 << bitCount : 0;
+                paletteBytes = checked(colors * 3);
+            }
+            else if (headerSize >= 40 && headerSize <= dib.Length)
+            {
+                ushort bitCount = BitConverter.ToUInt16(dib, 14);
+                uint compression = BitConverter.ToUInt32(dib, 16);
+                uint usedColors = BitConverter.ToUInt32(dib, 32);
+                int colors = usedColors > 0
+                    ? checked((int)usedColors)
+                    : bitCount <= 8 ? 1 << bitCount : 0;
+                paletteBytes = checked(colors * 4);
+                if (headerSize == 40 && compression is 3 or 6)
+                    externalMaskBytes = compression == 6 ? 16 : 12;
+            }
+            else return null;
+
+            long pixelOffset = 14L + headerSize + externalMaskBytes + paletteBytes;
+            long fileSize = 14L + dib.Length;
+            if (pixelOffset > fileSize || fileSize > int.MaxValue) return null;
+
+            byte[] bmp = new byte[(int)fileSize];
+            bmp[0] = (byte)'B';
+            bmp[1] = (byte)'M';
+            BitConverter.TryWriteBytes(bmp.AsSpan(2, 4), (uint)fileSize);
+            BitConverter.TryWriteBytes(bmp.AsSpan(10, 4), (uint)pixelOffset);
+            dib.CopyTo(bmp, 14);
+            return DecodeClipboardImagePayload(bmp);
+        }
+        catch (Exception ex) when (ex is ArgumentException or OverflowException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    static BitmapSource? DecodeClipboardImagePayload(object? payload)
+    {
+        if (payload is BitmapSource source) return source;
+        byte[]? bytes = GetClipboardImageBytes(payload);
+        if (bytes == null || bytes.Length == 0) return null;
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    static byte[]? GetClipboardImageBytes(object? payload) => payload switch
+    {
+        byte[] raw => raw,
+        MemoryStream memory => memory.ToArray(),
+        Stream stream => CopyClipboardStream(stream),
+        _ => null
+    };
+
+    static byte[] CopyClipboardStream(Stream source)
+    {
+        using var copy = new MemoryStream();
+        if (source.CanSeek) source.Position = 0;
+        source.CopyTo(copy);
+        return copy.ToArray();
+    }
+
+    static byte[] EncodeClipboardImage(BitmapSource image)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    static string SaveClipboardImage(byte[] png)
+    {
+        Directory.CreateDirectory(ClipboardCacheDirectory);
+        string path = Path.Combine(ClipboardCacheDirectory, $"image-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.png");
+        File.WriteAllBytes(path, png);
+        return path;
+    }
+
+    static void DeleteClipboardCacheFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception ex) { Settings.LogClipboardError("cache cleanup", ex); }
+    }
+
+    void AddClip(ClipItem item)
+    {
+        if (item.Kind == "Image" && item.Thumbnail == null)
+            item.Thumbnail = LoadClipboardImageFile(item.CachePath);
+        ClipItem? existing = _clips.FirstOrDefault(c => c.Kind == item.Kind && c.ContentKey == item.ContentKey);
+        if (existing != null)
+        {
+            _clips.Remove(existing);
+            existing.Pinned |= item.Pinned;
+            if (item.Kind == "Image" && item.CachePath.Length > 0 && item.CachePath != existing.CachePath)
+                DeleteClipboardCacheFile(item.CachePath);
+            item = existing;
+        }
+        _clips.Insert(0, item);
+        while (_clips.Count > 60)
+        {
+            ClipItem? oldest = _clips.LastOrDefault(c => !c.Pinned);
+            if (oldest == null) break;
+            _clips.Remove(oldest);
+            DeleteClipCache(oldest);
+        }
+        RefreshClips();
+    }
+
+    static void DeleteClipCache(ClipItem item)
+    {
+        if (item.Kind == "Image") DeleteClipboardCacheFile(item.CachePath);
     }
 
     void MarkClipboardHandled() => _lastClipboardSequence = GetClipboardSequenceNumber();
@@ -349,38 +778,177 @@ public partial class MainWindow
     void RefreshClips()
     {
         var q = ClipSearch.Text.Trim();
-        IEnumerable<ClipItem> src = _clips;
-        if (_clipFilter == 1) src = src.Where(c => !IsLink(c.Text));
-        else if (_clipFilter == 2) src = src.Where(c => IsLink(c.Text));
-        var list = src.Where(c => q.Length == 0 || c.Text.Contains(q, StringComparison.OrdinalIgnoreCase))
+        IEnumerable<ClipItem> src = _clipFilter switch
+        {
+            1 => _clips.Where(c => c.Kind == "Text"),
+            2 => _clips.Where(c => c.Kind == "Link"),
+            3 => _clips.Where(c => c.Kind == "Image"),
+            4 => _clips.Where(c => c.Kind == "Video"),
+            _ => _clips
+        };
+        var list = src.Where(c => q.Length == 0 || c.SearchText.Contains(q, StringComparison.OrdinalIgnoreCase))
                       .OrderByDescending(c => c.Pinned).ToList();
         var sel = ClipList.SelectedItem as ClipItem;
         ClipList.ItemsSource = list;
         if (sel != null && list.Contains(sel)) ClipList.SelectedItem = sel;
         ClipCount.Text = _clips.Count + " items";
+        ClipEmptyText.Text = q.Length > 0 ? "No matching clipboard items" : "Clipboard history is empty";
+        ClipEmptyText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void SavePinned()
     {
-        _st.Pinned = _clips.Where(c => c.Pinned).Select(c => c.Text).ToList();
+        _st.Pinned = _clips.Where(c => c.Pinned).Select(SerializePinnedClip).ToList();
         _st.Save();
+    }
+
+    static string SerializePinnedClip(ClipItem item)
+    {
+        if (item.Kind is "Text" or "Link") return item.Text;
+        var snapshot = new PinnedClipSnapshot(item.Kind, item.Text, item.MediaPath, item.CachePath, item.ContentKey, item.SizeBytes);
+        return PinnedClipPrefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(snapshot)));
+    }
+
+    static ClipItem? RestorePinnedClip(string value)
+    {
+        if (!value.StartsWith(PinnedClipPrefix, StringComparison.Ordinal))
+        {
+            string kind = IsLink(value) ? "Link" : "Text";
+            return new ClipItem { Kind = kind, Text = value, ContentKey = kind + ":" + value, Pinned = true };
+        }
+        try
+        {
+            string json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(value[PinnedClipPrefix.Length..]));
+            PinnedClipSnapshot? data = System.Text.Json.JsonSerializer.Deserialize<PinnedClipSnapshot>(json);
+            if (data == null) return null;
+            return new ClipItem
+            {
+                Kind = data.Kind,
+                Text = data.Text,
+                MediaPath = data.MediaPath,
+                CachePath = data.CachePath,
+                ContentKey = data.ContentKey,
+                SizeBytes = data.SizeBytes,
+                Pinned = true,
+                Thumbnail = data.Kind == "Image" ? LoadClipboardImageFile(data.CachePath) : null
+            };
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("pinned history load", ex);
+            return null;
+        }
     }
 
     void ClipSearch_Changed(object sender, TextChangedEventArgs e) { if (IsLoaded) RefreshClips(); }
 
-    void Clip_Selected(object sender, SelectionChangedEventArgs e)
+    async void Clip_Selected(object sender, SelectionChangedEventArgs e)
     {
+        ClipDetail.Visibility = Visibility.Visible;
+        ClipImageFrame.Visibility = Visibility.Collapsed;
+        ClipVideoFrame.Visibility = Visibility.Collapsed;
         if (ClipList.SelectedItem is ClipItem it)
         {
-            ClipDetail.Text = it.Text;
-            int words = it.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-            ClipMeta.Text = $"{(IsLink(it.Text) ? "LINK" : "TEXT")}  |  {words} words  |  {it.Text.Length} chars";
+            if (it.Kind == "Image")
+            {
+                ClipDetail.Visibility = Visibility.Collapsed;
+                ClipImageFrame.Visibility = Visibility.Visible;
+                ClipImagePreview.Source = LoadClipboardImageFile(it.CachePath);
+                ClipMeta.Text = $"IMAGE  |  {FormatClipboardSize(it.SizeBytes)}";
+            }
+            else if (it.Kind == "Video")
+            {
+                ClipDetail.Visibility = Visibility.Collapsed;
+                ClipVideoFrame.Visibility = Visibility.Visible;
+                ClipVideoThumbnail.Source = GetMixerIcon(it.MediaPath);
+                ClipVideoName.Text = Path.GetFileName(it.MediaPath);
+                ClipVideoInfo.Text = $"{Path.GetExtension(it.MediaPath).TrimStart('.').ToUpperInvariant()}  |  {FormatClipboardSize(it.SizeBytes)}\nLoading preview…";
+                ClipMeta.Text = "VIDEO FILE";
+                var preview = await LoadVideoPreviewAsync(it.MediaPath);
+                if (ClipList.SelectedItem != it) return;
+                if (preview.Thumbnail != null) ClipVideoThumbnail.Source = preview.Thumbnail;
+                string duration = preview.Duration is { } value && value > TimeSpan.Zero
+                    ? value.ToString(value.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss")
+                    : "Duration unavailable";
+                ClipVideoInfo.Text = $"{Path.GetExtension(it.MediaPath).TrimStart('.').ToUpperInvariant()}  |  {FormatClipboardSize(it.SizeBytes)}  |  {duration}\n{it.MediaPath}";
+            }
+            else
+            {
+                ClipDetail.Text = it.Text;
+                int words = it.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+                ClipMeta.Text = $"{it.Kind.ToUpperInvariant()}  |  {words} words  |  {it.Text.Length} chars";
+            }
         }
         else
         {
             ClipDetail.Text = "";
             ClipMeta.Text = "";
         }
+    }
+
+    static BitmapImage? LoadClipboardImageFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(Path.GetFullPath(path), UriKind.Absolute);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("image preview read", ex);
+            return null;
+        }
+    }
+
+    static async Task<(ImageSource? Thumbnail, TimeSpan? Duration)> LoadVideoPreviewAsync(string path)
+    {
+        TimeSpan? duration = null;
+        ImageSource? thumbnail = null;
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            try
+            {
+                var properties = await file.Properties.GetVideoPropertiesAsync();
+                duration = properties.Duration;
+            }
+            catch (Exception ex) { Settings.LogClipboardError("video duration read", ex); }
+
+            try
+            {
+                using var stream = await file.GetThumbnailAsync(
+                    Windows.Storage.FileProperties.ThumbnailMode.VideosView,
+                    320,
+                    Windows.Storage.FileProperties.ThumbnailOptions.UseCurrentScale);
+                if (stream != null && stream.Size > 0 && stream.Size <= int.MaxValue)
+                {
+                    using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+                    uint loaded = await reader.LoadAsync((uint)stream.Size);
+                    if (loaded > 0)
+                    {
+                        byte[] bytes = new byte[checked((int)loaded)];
+                        reader.ReadBytes(bytes);
+                        thumbnail = DecodeClipboardImagePayload(bytes);
+                    }
+                }
+            }
+            catch (Exception ex) { Settings.LogClipboardError("video thumbnail read", ex); }
+        }
+        catch (Exception ex) { Settings.LogClipboardError("video preview read", ex); }
+        return (thumbnail, duration);
+    }
+
+    static string FormatClipboardSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024d:0.0} KB";
+        return $"{bytes / (1024d * 1024):0.0} MB";
     }
 
     void ClipFilter_Click(object sender, RoutedEventArgs e)
@@ -391,7 +959,28 @@ public partial class MainWindow
     void ClipCopy_Click(object sender, RoutedEventArgs e)
     {
         if (ClipList.SelectedItem is not ClipItem it) return;
-        try { Clipboard.SetText(it.Text); MarkClipboardHandled(); _lastClip = it.Text; ShowBanner("Copied", 2, "From history", "📋"); } catch { }
+        try
+        {
+            if (it.Kind == "Image")
+            {
+                BitmapImage? image = LoadClipboardImageFile(it.CachePath);
+                if (image == null) throw new FileNotFoundException("The cached clipboard image is unavailable.", it.CachePath);
+                Clipboard.SetImage(image);
+            }
+            else if (it.Kind == "Video")
+            {
+                var files = new System.Collections.Specialized.StringCollection { it.MediaPath };
+                Clipboard.SetFileDropList(files);
+            }
+            else Clipboard.SetText(it.Text);
+            MarkClipboardHandled();
+            ShowBanner("Copied", 2, "From history", "📋");
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("write", ex);
+            ShowBanner("Clipboard copy failed", 4, ex.Message, "📋");
+        }
     }
 
     void ClipPin_Click(object sender, RoutedEventArgs e)
@@ -403,19 +992,255 @@ public partial class MainWindow
     void ClipDel_Click(object sender, RoutedEventArgs e)
     {
         if (ClipList.SelectedItem is not ClipItem it) return;
-        _clips.Remove(it); SavePinned(); RefreshClips();
+        _clips.Remove(it); DeleteClipCache(it); SavePinned(); RefreshClips();
     }
 
     void ClipClear_Click(object sender, RoutedEventArgs e)
     {
-        _clips.RemoveAll(c => !c.Pinned); RefreshClips();
+        foreach (ClipItem item in _clips.Where(c => !c.Pinned).ToList())
+        {
+            _clips.Remove(item);
+            DeleteClipCache(item);
+        }
+        SavePinned();
+        RefreshClips();
     }
 
     // =====================================================
     // Notes
     // =====================================================
-    void Notes_Changed(object sender, TextChangedEventArgs e) { if (IsLoaded) _st.Notes = NotesBox.Text; }
-    void Notes_Lost(object sender, KeyboardFocusChangedEventArgs e) { _st.Save(); }
+    readonly ObservableCollection<NoteItem> _notes = new();
+    static readonly System.Text.Json.JsonSerializerOptions NotesJsonOptions = new() { WriteIndented = true };
+    static string NotesFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "notes.json");
+    NoteItem? _selectedNote;
+    DispatcherTimer? _notesSaveTimer;
+    bool _notesInitialized;
+    bool _loadingNoteEditor;
+
+    void InitializeNotes()
+    {
+        bool notesFileExists = File.Exists(NotesFilePath);
+        if (notesFileExists)
+        {
+            try
+            {
+                List<NoteItem>? stored = System.Text.Json.JsonSerializer.Deserialize<List<NoteItem>>(File.ReadAllText(NotesFilePath));
+                if (stored != null)
+                    foreach (NoteItem note in stored) _notes.Add(note);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+            {
+                Trace.TraceError($"Notes load failed: {ex}");
+            }
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(_st.Notes))
+            {
+                _notes.Add(new NoteItem { Title = "My notes", Body = _st.Notes });
+            }
+            else
+            {
+                _notes.Add(new NoteItem
+                {
+                    Title = "Welcome to MyNotch",
+                    Body = "Keep quick thoughts, reminders, and checklists here. Your notes are saved on this PC."
+                });
+                var today = new NoteItem { Title = "Today", UpdatedAt = DateTime.UtcNow };
+                today.Checklist.Add(new NoteChecklistItem { Text = "Review priorities", Done = true });
+                today.Checklist.Add(new NoteChecklistItem { Text = "Reply to messages" });
+                today.Checklist.Add(new NoteChecklistItem { Text = "Take a short break" });
+                today.Checklist.Add(new NoteChecklistItem { Text = "Plan tomorrow" });
+                today.Checklist.Add(new NoteChecklistItem { Text = "Clear the desk" });
+                _notes.Add(today);
+                _notes.Add(new NoteItem { Title = "Ideas", Body = "Tap + to add a note. Pin the ones you want to keep at the top." });
+            }
+        }
+
+        _notesInitialized = true;
+        _notesSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _notesSaveTimer.Tick += (_, _) =>
+        {
+            _notesSaveTimer.Stop();
+            SaveNotesAtomic();
+        };
+        NotesList.ItemsSource = _notes;
+        RefreshNotesList();
+        if (!notesFileExists) SaveNotesAtomic();
+    }
+
+    void SaveNotesAtomic()
+    {
+        if (!_notesInitialized) return;
+        string? temporaryPath = null;
+        try
+        {
+            string directory = Path.GetDirectoryName(NotesFilePath)!;
+            Directory.CreateDirectory(directory);
+            temporaryPath = Path.Combine(directory, $"notes.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, System.Text.Json.JsonSerializer.Serialize(_notes, NotesJsonOptions));
+            if (File.Exists(NotesFilePath)) File.Replace(temporaryPath, NotesFilePath, null);
+            else File.Move(temporaryPath, NotesFilePath);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Trace.TraceError($"Notes save failed: {ex}");
+        }
+        finally
+        {
+            if (temporaryPath != null)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceError($"Notes temporary-file cleanup failed: {ex}");
+                }
+            }
+        }
+    }
+
+    void FlushNotesSave()
+    {
+        _notesSaveTimer?.Stop();
+        SaveNotesAtomic();
+    }
+
+    void ScheduleNotesSave()
+    {
+        _notesSaveTimer?.Stop();
+        _notesSaveTimer?.Start();
+    }
+
+    void RefreshNotesList()
+    {
+        string query = NotesSearchBox.Text.Trim();
+        List<NoteItem> visible = _notes
+            .Where(note => query.Length == 0 ||
+                $"{note.Title} {note.Body} {string.Join(" ", note.Checklist.Select(item => item.Text))}"
+                    .Contains(query, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(note => note.IsPinned)
+            .ThenByDescending(note => note.UpdatedAt)
+            .ToList();
+
+        NoteItem? selection = _selectedNote;
+        NotesList.ItemsSource = visible;
+        if (selection != null && visible.Contains(selection)) NotesList.SelectedItem = selection;
+        else NotesList.SelectedItem = visible.FirstOrDefault();
+        UpdateNotesHeader();
+    }
+
+    void UpdateNotesHeader()
+    {
+        if (_cur != 2) return;
+        int count = _notes.Count;
+        HeaderTitleSeparator.Text = $" | {count} {(count == 1 ? "note" : "notes")}";
+    }
+
+    void NotesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _selectedNote = NotesList.SelectedItem as NoteItem;
+        _loadingNoteEditor = true;
+        try
+        {
+            bool hasNote = _selectedNote != null;
+            NotesEditorPanel.Visibility = hasNote ? Visibility.Visible : Visibility.Collapsed;
+            NotesEmptyState.Visibility = hasNote ? Visibility.Collapsed : Visibility.Visible;
+            NotesTitleBox.Text = _selectedNote?.Title ?? "";
+            NotesBodyBox.Text = _selectedNote?.Body ?? "";
+            NoteChecklistList.ItemsSource = _selectedNote?.Checklist;
+            NotesPinButton.Content = _selectedNote?.IsPinned == true ? "Unpin" : "Pin";
+            NotesPinButton.IsEnabled = hasNote;
+            NotesDeleteButton.IsEnabled = hasNote;
+            NotesChecklistAddButton.IsEnabled = hasNote;
+        }
+        finally { _loadingNoteEditor = false; }
+    }
+
+    void NotesSearchToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool showSearch = NotesSearchBox.Visibility != Visibility.Visible;
+        NotesSearchBox.Visibility = showSearch ? Visibility.Visible : Visibility.Collapsed;
+        if (showSearch) NotesSearchBox.Focus();
+        else NotesSearchBox.Text = "";
+    }
+
+    void NotesSearch_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (IsLoaded) RefreshNotesList();
+    }
+
+    void NotesNew_Click(object sender, RoutedEventArgs e)
+    {
+        NotesSearchBox.Text = "";
+        var note = new NoteItem { Title = "Untitled note" };
+        _notes.Insert(0, note);
+        _selectedNote = note;
+        RefreshNotesList();
+        NotesList.SelectedItem = note;
+        SaveNotesAtomic();
+        NotesTitleBox.Focus();
+        NotesTitleBox.SelectAll();
+    }
+
+    void NotesEditor_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_loadingNoteEditor || _selectedNote == null) return;
+        _selectedNote.Title = NotesTitleBox.Text;
+        _selectedNote.Body = NotesBodyBox.Text;
+        _selectedNote.UpdatedAt = DateTime.UtcNow;
+        ScheduleNotesSave();
+    }
+
+    void NotesPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedNote == null) return;
+        _selectedNote.IsPinned = !_selectedNote.IsPinned;
+        _selectedNote.UpdatedAt = DateTime.UtcNow;
+        NotesPinButton.Content = _selectedNote.IsPinned ? "Unpin" : "Pin";
+        RefreshNotesList();
+        SaveNotesAtomic();
+    }
+
+    void NotesDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedNote == null) return;
+        _notes.Remove(_selectedNote);
+        _selectedNote = null;
+        RefreshNotesList();
+        SaveNotesAtomic();
+    }
+
+    void NotesChecklistAdd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedNote == null) return;
+        _selectedNote.Checklist.Add(new NoteChecklistItem { Text = "New item" });
+        _selectedNote.UpdatedAt = DateTime.UtcNow;
+        ScheduleNotesSave();
+    }
+
+    void NotesChecklistDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedNote == null || sender is not Button button || button.DataContext is not NoteChecklistItem item) return;
+        _selectedNote.Checklist.Remove(item);
+        _selectedNote.UpdatedAt = DateTime.UtcNow;
+        ScheduleNotesSave();
+    }
+
+    void NotesChecklistChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingNoteEditor || _selectedNote == null) return;
+        _selectedNote.UpdatedAt = DateTime.UtcNow;
+        ScheduleNotesSave();
+    }
+
+    void NotesChecklistTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loadingNoteEditor || _selectedNote == null) return;
+        _selectedNote.UpdatedAt = DateTime.UtcNow;
+        ScheduleNotesSave();
+    }
 
     // =====================================================
     // File shelf (drop in, drag out)
@@ -1030,7 +1855,8 @@ public partial class MainWindow
         if (r == null) return;
         var (x, y, w, h) = r.Value;
         var bmp = Capture(x, y, w, h);
-        try { Clipboard.SetImage(bmp); MarkClipboardHandled(); } catch { }
+        try { Clipboard.SetImage(bmp); MarkClipboardHandled(); }
+        catch (Exception ex) { Settings.LogClipboardError("write image", ex); }
         try
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MyNotch");
@@ -1071,9 +1897,13 @@ public partial class MainWindow
             if (eng == null) { ShowBanner("No OCR language installed", 5); return; }
             var res = await eng.RecognizeAsync(sb);
             if (string.IsNullOrWhiteSpace(res.Text)) { ShowBanner("No text found", 4); return; }
-            Clipboard.SetText(res.Text);
+            try { Clipboard.SetText(res.Text); }
+            catch (Exception clipboardError)
+            {
+                Settings.LogClipboardError("write OCR text", clipboardError);
+                throw;
+            }
             MarkClipboardHandled();
-            _lastClip = res.Text;
             ShowBanner("Copied", 4, "Text from screen", "🔤");
         }
         catch (Exception ex) { ShowBanner("OCR failed: " + ex.Message, 6); }

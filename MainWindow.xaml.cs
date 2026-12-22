@@ -23,6 +23,9 @@ public partial class MainWindow : Window
     Button?[] _tabBtns = Array.Empty<Button?>();
     DispatcherTimer _fast = null!;
     DispatcherTimer? _slow;
+    HwndSource? _clipboardSource;
+    IntPtr _clipboardWindowHandle;
+    bool _clipboardListenerRegistered;
     ulong _pi, _pk, _pu;
     string? _bannerIcon, _bannerTitle, _bannerSub;
     DateTime _bannerUntil;
@@ -49,6 +52,46 @@ public partial class MainWindow : Window
         InitializeComponent();
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        AttachClipboardListener();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        FlushNotesSave();
+        DetachClipboardListener();
+        base.OnClosed(e);
+    }
+
+    void AttachClipboardListener()
+    {
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+
+        if (_clipboardSource != null) _clipboardSource.RemoveHook(WndProc);
+        if (_clipboardListenerRegistered && _clipboardWindowHandle != IntPtr.Zero)
+            RemoveClipboardFormatListener(_clipboardWindowHandle);
+
+        _clipboardWindowHandle = hwnd;
+        _clipboardSource = HwndSource.FromHwnd(hwnd);
+        _clipboardSource?.AddHook(WndProc);
+        _clipboardListenerRegistered = AddClipboardFormatListener(hwnd);
+        if (!_clipboardListenerRegistered)
+            Settings.LogClipboardError("listener registration", new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+    }
+
+    void DetachClipboardListener()
+    {
+        if (_clipboardListenerRegistered && _clipboardWindowHandle != IntPtr.Zero)
+            RemoveClipboardFormatListener(_clipboardWindowHandle);
+        _clipboardSource?.RemoveHook(WndProc);
+        _clipboardSource = null;
+        _clipboardWindowHandle = IntPtr.Zero;
+        _clipboardListenerRegistered = false;
+    }
+
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         InitializeHolidayAlertSchedule();
@@ -64,19 +107,23 @@ public partial class MainWindow : Window
         _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock };
         _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10 };
 
-        NotesBox.Text = _st.Notes;
+        InitializeNotes();
         CityBox.Text = _st.City;
         WeatherCityName.Text = string.IsNullOrWhiteSpace(_st.City) ? "Choose a city" : _st.City;
         WeatherUnitBtn.Content = _st.WeatherFahrenheit ? "°F" : "°C";
         SetWeatherView(0);
-        _lastClipboardSequence = GetClipboardSequenceNumber();
         _st.Startup = IsStartup();
         _st.AutoHideFullscreen = _st.VisibilityMode == "Smart";
         _st.Theme = Math.Clamp(_st.Theme, 0, Themes.Length - 1);
         if (_st.NotchStyle is not ("Notch" or "Island" or "Line"))
             _st.NotchStyle = "Notch";
-        foreach (var p in _st.Pinned) _clips.Add(new ClipItem { Text = p, Pinned = true });
+        foreach (var p in _st.Pinned)
+        {
+            ClipItem? item = RestorePinnedClip(p);
+            if (item != null) _clips.Add(item);
+        }
         RefreshClips();
+        QueueClipboardCapture(seed: true);
         RefreshLaunch();
         RefreshEvents();
         RefreshShelf();
@@ -119,7 +166,6 @@ public partial class MainWindow : Window
     void RegisterHotkey()
     {
         var h = new WindowInteropHelper(this).Handle;
-        HwndSource.FromHwnd(h)?.AddHook(WndProc);
         if (!RegisterHotKey(h, 1, 0x0001, 0x20))
             ShowToast("⚠️", "Alt+Space", "used by another app", 5);
         if (!RegisterHotKey(h, 2, 0x0001 | 0x0004, 0x20))
@@ -128,7 +174,11 @@ public partial class MainWindow : Window
 
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
     {
-        if (msg == 0x0312 && w.ToInt32() == 1)
+        if (msg == 0x031D)
+        {
+            QueueClipboardCapture();
+        }
+        else if (msg == 0x0312 && w.ToInt32() == 1)
         {
             handled = true;
             new LauncherWindow().Show();
@@ -458,6 +508,9 @@ public partial class MainWindow : Window
         _cur = i;
         string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock" };
         HeaderTitleText.Text = titles[i];
+        HeaderTitleSeparator.Text = i == 2
+            ? $" | {_notes.Count} {(_notes.Count == 1 ? "note" : "notes")}"
+            : " | ";
         for (int k = 0; k < _tabs.Length; k++)
         {
             _tabs[k].Visibility = k == i ? Visibility.Visible : Visibility.Collapsed;
