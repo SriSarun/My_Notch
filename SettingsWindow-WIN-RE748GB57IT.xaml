@@ -1,0 +1,487 @@
+<Window x:Class="MyNotch.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MyNotch Settings" Width="1060" Height="800" FontFamily="Times New Roman"
+        MinWidth="900" MinHeight="640"
+        WindowStartupLocation="CenterOwner" ResizeMode="CanResize" Topmost="True"
+        Background="#0A0A0B" Foreground="#F2F2F3" PreviewKeyDown="SettingsWindow_PreviewKeyDown">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#F2F2F3"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Background" Value="#222225"/>
+            <Setter Property="Foreground" Value="#F2F2F3"/>
+            <Setter Property="BorderBrush" Value="#39393D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="Margin" Value="0,6,0,0"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Background" Value="#222225"/>
+            <Setter Property="Foreground" Value="#F2F2F3"/>
+            <Setter Property="Padding" Value="8,6"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#1C1C1F"/>
+            <Setter Property="Foreground" Value="#F2F2F3"/>
+            <Setter Property="CaretBrush" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#39393D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Margin" Value="0,6,0,0"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E5E5E7"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Margin" Value="0,7"/>
+        </Style>
+        <Style x:Key="ActionButton" TargetType="Button">
+            <Setter Property="Background" Value="#202023"/>
+            <Setter Property="Foreground" Value="#E5E5E7"/>
+            <Setter Property="BorderBrush" Value="#39393D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="16,9"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="buttonBorder" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="buttonBorder" Property="Background" Value="#303034"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#F2F2F3"/>
+            <Setter Property="Foreground" Value="#101012"/>
+            <Setter Property="BorderBrush" Value="#F2F2F3"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#151517"/>
+            <Setter Property="BorderBrush" Value="#242427"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="18"/>
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="FieldLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#96969C"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="InfoCard" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Background" Value="#141416"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style x:Key="SidebarButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#D0D0D3"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="navBorder" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="navBorder" Property="Background" Value="#202023"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ChoiceCard" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#F2F2F3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,10,10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="choiceBorder" Background="#151517" BorderBrush="#242427" BorderThickness="1" CornerRadius="12" Padding="14">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="choiceBorder" Property="Background" Value="#1B1B1E"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="choiceBorder" Property="BorderBrush" Value="#F2F2F3"/>
+                                <Setter TargetName="choiceBorder" Property="BorderThickness" Value="2"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PaletteChoice" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Margin" Value="0,0,12,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="paletteBorder" CornerRadius="20" BorderBrush="Transparent" BorderThickness="2" Padding="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="paletteBorder" Property="BorderBrush" Value="#F2F2F3"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SwitchCheck" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#F2F2F3"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="54"/>
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                            <Border x:Name="switchTrack" Grid.Column="1" Width="52" Height="30" CornerRadius="15" Background="#303034" HorizontalAlignment="Right">
+                                <Ellipse x:Name="switchThumb" Width="22" Height="22" Fill="#F2F2F3" HorizontalAlignment="Left" Margin="4"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="switchTrack" Property="Background" Value="#F2F2F3"/>
+                                <Setter TargetName="switchThumb" Property="Fill" Value="#101012"/>
+                                <Setter TargetName="switchThumb" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter TargetName="switchThumb" Property="Margin" Value="0,0,4,0"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="245"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="58"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Column="0" Grid.RowSpan="2" Background="#0D0D0E" BorderBrush="#202022" BorderThickness="0,0,1,0">
+            <Grid Margin="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="1,4,0,24">
+                    <Border Width="40" Height="40" CornerRadius="11" Background="#F1F1F2" Margin="0,0,12,0">
+                        <TextBlock Text="MN" Foreground="#151517" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="MyNotch" FontWeight="SemiBold" FontSize="16"/>
+                        <TextBlock Text="Personal desktop notch" Foreground="#85858B" FontSize="11"/>
+                    </StackPanel>
+                </StackPanel>
+                <Border Grid.Row="1" Background="#19191B" BorderBrush="#29292C" BorderThickness="1" CornerRadius="9" Padding="10,4" Margin="0,0,0,18">
+                    <DockPanel>
+                        <TextBox x:Name="SearchBox" Background="Transparent" BorderThickness="0" Padding="0"
+                                 Margin="0" Foreground="#D0D0D3" FontSize="12" ToolTip="Search settings"
+                                 TextChanged="SearchSettings_TextChanged"/>
+                        <TextBlock DockPanel.Dock="Right" Text="CTRL K" Foreground="#77777D" FontSize="10" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Border>
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Button x:Name="NavGeneral" Style="{StaticResource SidebarButton}" Content="General" Tag="0" Click="SettingsNav_Click"/>
+                        <Button x:Name="NavNotch" Style="{StaticResource SidebarButton}" Content="Notch" Tag="1" Click="SettingsNav_Click"/>
+                        <Button x:Name="NavAppearance" Style="{StaticResource SidebarButton}" Content="Appearance" Tag="2" Click="SettingsNav_Click"/>
+                        <Button x:Name="NavWeather" Style="{StaticResource SidebarButton}" Content="Weather" Tag="3" Click="SettingsNav_Click"/>
+                        <Border Height="1" Background="#252527" Margin="8,12"/>
+                        <Button x:Name="NavPrivacy" Style="{StaticResource SidebarButton}" Content="Privacy" Tag="4" Click="SettingsNav_Click"/>
+                        <Button x:Name="NavAbout" Style="{StaticResource SidebarButton}" Content="About" Tag="5" Click="SettingsNav_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
+                <StackPanel Grid.Row="3" Margin="2,18,2,0">
+                    <TextBlock Text="MYNOTCH" Foreground="#77777D" FontSize="10" FontWeight="Bold"/>
+                    <TextBlock Text="Changes apply instantly." Foreground="#77777D" FontSize="11" Margin="0,5,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Column="1" Grid.Row="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="64"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Border Grid.Row="0" Background="#0A0A0B" BorderBrush="#202022" BorderThickness="0,0,0,1" Padding="26,0">
+                <DockPanel VerticalAlignment="Center">
+                    <TextBlock Text="Settings" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock DockPanel.Dock="Right" Text="MYNOTCH" Foreground="#77777D" FontSize="10" FontWeight="Bold" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <Grid Margin="26,22,26,18">
+                    <Grid x:Name="GeneralPage" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="General" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Set up MyNotch for your desktop." Foreground="#929298" Margin="0,0,0,20"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Windows startup" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Start MyNotch automatically when you sign in to Windows." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                                    <CheckBox x:Name="StartupCheck" Content="Launch MyNotch when Windows starts" Margin="0" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Windows notifications" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Show Windows notifications in the notch. Windows may ask for permission." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                                    <Button x:Name="NotificationsActionBtn" Style="{StaticResource ActionButton}" Content="Enable Windows notifications" Click="EnableNotifications_Click" HorizontalAlignment="Left" Margin="0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Default weather city" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Choose a city to use for the weather forecast." Foreground="#929298" FontSize="12" Margin="0,6,0,4"/>
+                                    <TextBox x:Name="CityTextBox" ToolTip="Enter a city name" TextChanged="Setting_Changed"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="NotchPage" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="Notch" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Shape, visibility and appearance — changes apply instantly." Foreground="#929298" Margin="0,0,0,20"/>
+
+                            <TextBlock Text="VISIBILITY" Style="{StaticResource FieldLabel}" Margin="2,0,0,8"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <RadioButton x:Name="VisibilityAlways" GroupName="Visibility" Tag="0" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel>
+                                        <Border Height="60" Background="#111113" CornerRadius="7" Margin="0,0,0,12"><Border Width="110" Height="24" VerticalAlignment="Top" Background="#050506" CornerRadius="0,0,14,14"/></Border>
+                                        <TextBlock Text="Always" FontSize="15" FontWeight="SemiBold"/>
+                                        <TextBlock Text="Always on screen. Fullscreen rules still apply." Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="VisibilitySmart" Grid.Column="1" GroupName="Visibility" Tag="1" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel>
+                                        <Border Height="60" Background="#111113" CornerRadius="7" Margin="0,0,0,12"><Grid><Border Width="86" Height="20" VerticalAlignment="Top" Background="#050506" CornerRadius="0,0,12,12"/><Border Width="72" Height="34" Background="#222225" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0,0,5,0"/></Grid></Border>
+                                        <TextBlock Text="Smart" FontSize="15" FontWeight="SemiBold"/>
+                                        <TextBlock Text="Full on the desktop; tucked away over maximized apps." Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="VisibilityMinimal" Grid.Row="1" GroupName="Visibility" Tag="2" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel>
+                                        <Border Height="60" Background="#111113" CornerRadius="7" Margin="0,0,0,12"><Grid><Border Height="1" Background="#454549" VerticalAlignment="Top" Margin="12,14"/><TextBlock Text="⌄" Foreground="#BDBDC2" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0"/></Grid></Border>
+                                        <TextBlock Text="Minimal" FontSize="15" FontWeight="SemiBold"/>
+                                        <TextBlock Text="A small arrow at the top. Hover or click to open." Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="VisibilityHidden" Grid.Row="1" Grid.Column="1" GroupName="Visibility" Tag="3" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel>
+                                        <Border Height="60" Background="#111113" CornerRadius="7" Margin="0,0,0,12"><Border Width="110" Height="24" VerticalAlignment="Top" BorderBrush="#454549" BorderThickness="1" CornerRadius="0,0,14,14"/></Border>
+                                        <TextBlock Text="Hidden" FontSize="15" FontWeight="SemiBold"/>
+                                        <TextBlock Text="Nothing on screen. Restore it with Alt+Shift+Space." Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                    </StackPanel>
+                                </RadioButton>
+                            </Grid>
+
+                            <TextBlock Text="STYLE" Style="{StaticResource FieldLabel}" Margin="2,12,0,8"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <RadioButton x:Name="StyleClassic" GroupName="NotchStyle" Tag="0" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><Border Width="96" Height="18" BorderBrush="#77777D" BorderThickness="1" VerticalAlignment="Top" HorizontalAlignment="Center"/></Border><TextBlock Text="Line" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="A slim bar along the top edge" Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/></StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="StyleRounded" Grid.Column="1" GroupName="NotchStyle" Tag="1" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><Border Width="104" Height="24" BorderBrush="#77777D" BorderThickness="1" Background="#050506" CornerRadius="0,0,16,16" VerticalAlignment="Top" HorizontalAlignment="Center"/></Border><TextBlock Text="Notch" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Grows out of the screen edge" Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/></StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="StyleSoft" Grid.Column="2" GroupName="NotchStyle" Tag="2" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked">
+                                    <StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><Border Width="104" Height="22" BorderBrush="#77777D" BorderThickness="1" Background="#101012" CornerRadius="14" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,5,0,0"/></Border><TextBlock Text="Island" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="A pill floating just below the edge" Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,5,0,0"/></StackPanel>
+                                </RadioButton>
+                            </Grid>
+
+                            <Border Style="{StaticResource Card}" Margin="0,4,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="SIZE" Style="{StaticResource FieldLabel}" Margin="0,0,0,12"/>
+                                    <DockPanel><TextBlock Text="Overall scale"/><TextBlock x:Name="ScaleValueText" DockPanel.Dock="Right" Text="100%" Foreground="#D0D0D3"/></DockPanel>
+                                    <Slider x:Name="ScaleSlider" Minimum="0.7" Maximum="1.3" Value="1" SmallChange="0.05" LargeChange="0.10" IsMoveToPointEnabled="True" Margin="0,8,0,14" ValueChanged="Scale_ValueChanged"/>
+                                    <DockPanel><TextBlock Text="Width"/><TextBlock x:Name="WidthValueText" DockPanel.Dock="Right" Text="180 px" Foreground="#D0D0D3"/></DockPanel>
+                                    <Slider x:Name="WidthSlider" Minimum="140" Maximum="320" Value="180" SmallChange="10" LargeChange="20" IsMoveToPointEnabled="True" Margin="0,8,0,14" ValueChanged="Size_ValueChanged"/>
+                                    <DockPanel><TextBlock Text="Height"/><TextBlock x:Name="HeightValueText" DockPanel.Dock="Right" Text="34 px" Foreground="#D0D0D3"/></DockPanel>
+                                    <Slider x:Name="HeightSlider" Minimum="28" Maximum="56" Value="34" SmallChange="2" LargeChange="4" IsMoveToPointEnabled="True" Margin="0,8,0,0" ValueChanged="Size_ValueChanged"/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="EDGE LIGHT" Style="{StaticResource FieldLabel}" Margin="2,4,0,8"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <CheckBox x:Name="EdgeLightCheck" Style="{StaticResource SwitchCheck}" Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="0,0,0,16">
+                                        <StackPanel><TextBlock Text="Edge light" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Light that runs along the notch outline" Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel>
+                                    </CheckBox>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <RadioButton x:Name="EdgeComet" GroupName="EdgeLight" Tag="0" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="44" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><Border Width="100" Height="20" BorderBrush="#D9D9E3" BorderThickness="0,0,0,1" VerticalAlignment="Bottom"/></Border><TextBlock Text="Comet" FontWeight="SemiBold"/><TextBlock Text="One light travels along the outline" Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                        <RadioButton x:Name="EdgeTwin" Grid.Column="1" GroupName="EdgeLight" Tag="1" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="44" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><Border Width="100" Height="20" BorderBrush="#D9D9E3" BorderThickness="0,0,0,1" VerticalAlignment="Bottom"/></Border><TextBlock Text="Twin comets" FontWeight="SemiBold"/><TextBlock Text="Two lights meet, then return" Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                        <RadioButton x:Name="EdgeBreathe" Grid.Column="2" GroupName="EdgeLight" Tag="2" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="44" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><Border Width="100" Height="20" BorderBrush="#D9D9E3" BorderThickness="1" VerticalAlignment="Bottom" CornerRadius="0,0,12,12"/></Border><TextBlock Text="Breathe" FontWeight="SemiBold"/><TextBlock Text="The whole outline glows softly" Foreground="#A0A0A5" TextWrapping="Wrap" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="COLOR" Style="{StaticResource FieldLabel}" Margin="2,4,0,8"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Notch accent colour" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Choose the colour used by the notch and its edge light." Foreground="#A0A0A5" Margin="0,4,0,12"/>
+                                    <WrapPanel>
+                                        <RadioButton x:Name="ColorBlue" GroupName="Theme" Tag="0" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#7C9CFF"/></RadioButton>
+                                        <RadioButton x:Name="ColorGreen" GroupName="Theme" Tag="1" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#5AD18F"/></RadioButton>
+                                        <RadioButton x:Name="ColorAmber" GroupName="Theme" Tag="2" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#F0B35A"/></RadioButton>
+                                        <RadioButton x:Name="ColorPink" GroupName="Theme" Tag="3" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#FF7C9C"/></RadioButton>
+                                        <RadioButton x:Name="ColorPurple" GroupName="Theme" Tag="4" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#AA8BFF"/></RadioButton>
+                                        <RadioButton x:Name="ColorCyan" GroupName="Theme" Tag="5" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#4DD0E1"/></RadioButton>
+                                        <RadioButton x:Name="ColorRed" GroupName="Theme" Tag="6" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#FF6B6B"/></RadioButton>
+                                        <RadioButton x:Name="ColorOrange" GroupName="Theme" Tag="7" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#FF9257"/></RadioButton>
+                                        <RadioButton x:Name="ColorLime" GroupName="Theme" Tag="8" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#B8E986"/></RadioButton>
+                                        <RadioButton x:Name="ColorTeal" GroupName="Theme" Tag="9" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#45C6A7"/></RadioButton>
+                                        <RadioButton x:Name="ColorIndigo" GroupName="Theme" Tag="10" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#788BFF"/></RadioButton>
+                                        <RadioButton x:Name="ColorWhite" GroupName="Theme" Tag="11" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#D9D9E3"/></RadioButton>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="EYES" Style="{StaticResource FieldLabel}" Margin="2,4,0,8"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <CheckBox x:Name="EyesEnabledCheck" Style="{StaticResource SwitchCheck}" Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="0,0,0,14">
+                                        <StackPanel><TextBlock Text="Eyes" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Animated eyes that follow your cursor." Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel>
+                                    </CheckBox>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <RadioButton x:Name="EyeVayli" GroupName="Eyes" Tag="0" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><Ellipse Width="12" Height="22" Fill="#F2F2F3" Margin="0,0,12,0"/><Ellipse Width="12" Height="22" Fill="#F2F2F3"/></StackPanel></Border><TextBlock Text="Vayli" FontWeight="SemiBold"/><TextBlock Text="The logo's pill eyes, alive" Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                        <RadioButton x:Name="EyeBubble" Grid.Column="1" GroupName="Eyes" Tag="3" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><Ellipse Width="25" Height="25" Fill="#E8E8EC" Margin="0,0,8,0"/><Ellipse Width="25" Height="25" Fill="#E8E8EC"/></StackPanel></Border><TextBlock Text="Bubble" FontWeight="SemiBold"/><TextBlock Text="Big glossy toy eyes" Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                        <RadioButton x:Name="EyeHoney" Grid.Row="1" GroupName="Eyes" Tag="1" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><Ellipse Width="24" Height="20" Margin="0,0,8,0"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#8A5A18" Offset="0"/><GradientStop Color="#D9D9D9" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse><Ellipse Width="24" Height="20"><Ellipse.Fill><RadialGradientBrush><GradientStop Color="#8A5A18" Offset="0"/><GradientStop Color="#D9D9D9" Offset="1"/></RadialGradientBrush></Ellipse.Fill></Ellipse></StackPanel></Border><TextBlock Text="Honey" FontWeight="SemiBold"/><TextBlock Text="Warm amber iris" Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                        <RadioButton x:Name="EyeJade" Grid.Row="1" Grid.Column="1" GroupName="Eyes" Tag="2" Style="{StaticResource ChoiceCard}" Checked="OptionCard_Checked"><StackPanel><Border Height="54" Background="#111113" CornerRadius="7" Margin="0,0,0,10"><StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"><Ellipse Width="25" Height="18" Fill="#3C9C7D" Margin="0,0,8,0"/><Ellipse Width="25" Height="18" Fill="#3C9C7D"/></StackPanel></Border><TextBlock Text="Jade" FontWeight="SemiBold"/><TextBlock Text="Cat eyes with a jade glow" Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel></RadioButton>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel><TextBlock Text="ANIMATION" Style="{StaticResource FieldLabel}"/><ComboBox x:Name="AnimationCombo" Margin="0,6,0,0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Off"/><ComboBoxItem Content="Subtle (150 ms)"/><ComboBoxItem Content="Smooth (220 ms)"/></ComboBox></StackPanel>
+                            </Border>
+
+                            <ComboBox x:Name="VisibilityCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Always"/><ComboBoxItem Content="Smart - hide in fullscreen"/><ComboBoxItem Content="Minimal - stay collapsed"/><ComboBoxItem Content="Hidden"/></ComboBox>
+                            <ComboBox x:Name="NotchStyleCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Classic"/><ComboBoxItem Content="Rounded"/><ComboBoxItem Content="Soft charcoal"/></ComboBox>
+                            <ComboBox x:Name="EdgeLightStyleCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Comet"/><ComboBoxItem Content="Twin comets"/><ComboBoxItem Content="Breathe"/></ComboBox>
+                            <ComboBox x:Name="EyeCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Vayli"/><ComboBoxItem Content="Honey"/><ComboBoxItem Content="Jade"/><ComboBoxItem Content="Bubble"/></ComboBox>
+                            <ComboBox x:Name="ThemeCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed">
+                                <ComboBoxItem Content="Blue"/><ComboBoxItem Content="Green"/><ComboBoxItem Content="Amber"/><ComboBoxItem Content="Pink"/><ComboBoxItem Content="Purple"/><ComboBoxItem Content="Cyan"/>
+                                <ComboBoxItem Content="Red"/><ComboBoxItem Content="Orange"/><ComboBoxItem Content="Lime"/><ComboBoxItem Content="Teal"/><ComboBoxItem Content="Indigo"/><ComboBoxItem Content="White"/>
+                            </ComboBox>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="AppearancePage" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="Appearance" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Personalize the settings window." Foreground="#929298" Margin="0,0,0,20"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Dark interface" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="The MyNotch settings window uses a dark interface. Notch colour, style, visibility, edge light and eyes are all together on the Notch page." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="WeatherPage" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="Weather" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Your default city is managed in General settings." Foreground="#929298" Margin="0,0,0,20"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Weather forecast" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="MyNotch uses the default city from General to load local weather." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="PrivacyPage" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="Privacy" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Choose whether MyNotch appears in screen captures." Foreground="#929298" Margin="0,0,0,20"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Screen sharing" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="When enabled, Windows display affinity hides the notch from supported screen captures." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,7,0,12"/>
+                                    <CheckBox x:Name="InvisibleCheck" Content="Hide MyNotch from screen sharing" Margin="0" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="AboutPage" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="About MyNotch" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Useful information and keyboard shortcuts." Foreground="#929298" Margin="0,0,0,20"/>
+                            <Border Style="{StaticResource InfoCard}">
+                                <StackPanel>
+                                    <TextBlock Text="BATTERY SAVER" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" Margin="0,0,0,7"/>
+                                    <TextBlock Text="Animations are reduced automatically at 20% battery or lower when unplugged." Foreground="#A0A0A5" FontSize="12" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource InfoCard}">
+                                <StackPanel>
+                                    <TextBlock Text="QUICK LAUNCH" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" Margin="0,0,0,7"/>
+                                    <TextBlock Text="Press Alt+Space to open the search launcher." Foreground="#A0A0A5" FontSize="12" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            <Button Style="{StaticResource ActionButton}" Content="Exit app" Click="Exit_Click" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </ScrollViewer>
+        </Grid>
+
+        <Border Grid.Column="1" Grid.Row="1" Background="#0D0D0E" BorderBrush="#202022" BorderThickness="0,1,0,0" Padding="16,9">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource PrimaryButton}" Content="Done" Click="Done_Click" Margin="0"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

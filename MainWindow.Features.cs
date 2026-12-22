@@ -1,0 +1,1859 @@
+namespace MyNotch;
+
+class ClipItem
+{
+    public string Text = "";
+    public bool Pinned;
+    public override string ToString()
+    {
+        var t = Text.Replace("\r", " ").Replace("\n", " ");
+        if (t.Length > 44) t = t[..44] + "...";
+        return (Pinned ? "[pin] " : "") + t;
+    }
+}
+
+class ShelfItem
+{
+    public string Path = "";
+    public override string ToString() => System.IO.Path.GetFileName(Path);
+}
+
+record HolidayItem(DateTime Date, string Name);
+
+public partial class MainWindow
+{
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    readonly List<HolidayItem> _holidays = new();
+    bool _holidaysLoaded;
+    bool _holidaysLoading;
+    string _notifiedHolidayKey = "";
+
+    // =====================================================
+    // Clean exit (hides notch, unregisters hotkey, closes)
+    // =====================================================
+    public void ExitNotchApp()
+    {
+        try
+        {
+            _fast?.Stop();
+            _briTimer?.Stop();
+            if (_brightnessWorker is { } brightnessWorker)
+            {
+                if (!brightnessWorker.HasExited)
+                {
+                    brightnessWorker.StandardInput.Close();
+                    if (!brightnessWorker.WaitForExit(500)) brightnessWorker.Kill();
+                }
+                brightnessWorker.Dispose();
+                _brightnessWorker = null;
+            }
+            _st.Save();
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+                UnregisterHotKey(hwnd, 1);
+
+            foreach (Window w in Application.Current.Windows)
+            {
+                if (!ReferenceEquals(w, this))
+                {
+                    try { w.Close(); } catch { }
+                }
+            }
+
+            try { Notch.Visibility = Visibility.Collapsed; } catch { }
+            try { Notch.Visibility = Visibility.Collapsed; } catch { }
+            Visibility = Visibility.Collapsed;
+            Hide();
+        }
+        catch { }
+
+        Application.Current.Shutdown();
+    }
+
+    // =====================================================
+    // Volume, brightness, quick toggles
+    // =====================================================
+    void PollVolume()
+    {
+        if (VolSlider.IsMouseCaptureWithin || VolSlider2.IsMouseCaptureWithin) return;
+        _suppress = true;
+        try
+        {
+            double v = Audio.GetVolume() * 100;
+            VolSlider.Value = v;
+            VolSlider2.Value = v;
+            VolumeValueText.Text = $"{v:F0}%";
+            SysVolPct.Text = $"{v:F0}%";
+            HomeMuteBtn.Content = Audio.GetMute() ? "Unmute sound" : "Mute sound";
+        }
+        finally { _suppress = false; }
+    }
+
+    void Vol_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppress || !IsLoaded) return;
+        double v = e.NewValue;
+        Audio.SetVolume((float)(v / 100));
+        _suppress = true;
+        try
+        {
+            VolSlider.Value = v;
+            VolSlider2.Value = v;
+            VolumeValueText.Text = $"{v:F0}%";
+            SysVolPct.Text = $"{v:F0}%";
+        }
+        finally { _suppress = false; }
+    }
+
+    bool _briInit;
+    DispatcherTimer? _briTimer;
+    Process? _brightnessWorker;
+    string? _brightnessError;
+
+    async Task InitBrightness()
+    {
+        if (_briInit) return;
+        _briInit = true;
+        try
+        {
+            const string script =
+                "$m = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods | Select-Object -First 1; " +
+                "$b = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness | Select-Object -First 1; " +
+                "if ($null -eq $m -or $null -eq $b) { [Console]::WriteLine(-1); exit }; " +
+                "[Console]::WriteLine([int]$b.CurrentBrightness); " +
+                "while (($line = [Console]::ReadLine()) -ne $null) { " +
+                "[int]$value = 0; if ([int]::TryParse($line, [ref]$value)) { " +
+                "$result = $m.WmiSetBrightness(1, [byte]$value); " +
+                "if ($result.ReturnValue -ne 0) { [Console]::Error.WriteLine($result.ReturnValue) } } }";
+            var startInfo = new ProcessStartInfo("powershell.exe")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            startInfo.ArgumentList.Add("-NoLogo");
+            startInfo.ArgumentList.Add("-NoProfile");
+            startInfo.ArgumentList.Add("-NonInteractive");
+            startInfo.ArgumentList.Add("-Command");
+            startInfo.ArgumentList.Add(script);
+
+            var worker = new Process { StartInfo = startInfo };
+            worker.ErrorDataReceived += (_, args) =>
+            {
+                if (!string.IsNullOrWhiteSpace(args.Data)) _brightnessError = args.Data;
+            };
+            if (!worker.Start()) throw new InvalidOperationException("Could not start the display brightness service.");
+            _brightnessWorker = worker;
+            worker.BeginErrorReadLine();
+            string? output = await worker.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            if (!int.TryParse(output, NumberStyles.Integer, CultureInfo.InvariantCulture, out int brightness) ||
+                brightness is < 1 or > 100)
+                throw new InvalidOperationException("This display does not report a controllable brightness level.");
+
+            _suppress = true;
+            BriSlider.Value = brightness;
+            BrightnessValueText.Text = $"{brightness}%";
+            _suppress = false;
+            BriSlider.IsEnabled = true;
+            _briTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+            _briTimer.Tick += (_, _) =>
+            {
+                _briTimer.Stop();
+                if (_brightnessWorker is not { HasExited: false } active)
+                {
+                    BrightnessUnavailable("The display brightness worker stopped.");
+                    return;
+                }
+                try
+                {
+                    active.StandardInput.WriteLine(((int)BriSlider.Value).ToString(CultureInfo.InvariantCulture));
+                }
+                catch (IOException ex) { BrightnessUnavailable(ex.Message); }
+                catch (InvalidOperationException ex) { BrightnessUnavailable(ex.Message); }
+            };
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or System.ComponentModel.Win32Exception)
+        {
+            _suppress = false;
+            BrightnessUnavailable(_brightnessError ?? ex.Message);
+            if (_brightnessWorker is { HasExited: false } worker)
+            {
+                try { worker.Kill(); } catch (InvalidOperationException) { }
+            }
+            _brightnessWorker?.Dispose();
+            _brightnessWorker = null;
+        }
+    }
+
+    void Bri_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppress || !IsLoaded) return;
+        int value = (int)e.NewValue;
+        BrightnessValueText.Text = $"{value}%";
+        _briTimer?.Stop();
+        _briTimer?.Start();
+    }
+
+    void BrightnessUnavailable(string message)
+    {
+        BriSlider.IsEnabled = false;
+        BriSlider.ToolTip = message;
+        BrightnessValueText.Text = "N/A";
+        ShowBanner("Brightness unavailable", 5, message, "☀");
+    }
+
+    void HomeMute_Click(object sender, RoutedEventArgs e)
+    {
+        bool muted = Audio.ToggleMute();
+        HomeMuteBtn.Content = muted ? "Unmute sound" : "Mute sound";
+        ShowBanner("Sound", 3, muted ? "Muted" : "On", muted ? "🔇" : "🔊");
+    }
+
+    static async Task<string> Ps(string script)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("powershell.exe")
+            {
+                ArgumentList = { "-NoProfile", "-NonInteractive", "-Command", script },
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var p = Process.Start(psi);
+            if (p == null) return "";
+            var o = await p.StandardOutput.ReadToEndAsync();
+            await p.WaitForExitAsync();
+            return o;
+        }
+        catch { return ""; }
+    }
+
+    void Mute_Click(object sender, RoutedEventArgs e)
+    {
+        bool m = Audio.ToggleMute(0);
+        ShowBanner("Speakers", 3, m ? "Muted" : "On", m ? "🔇" : "🔊");
+    }
+
+    void Mic_Click(object sender, RoutedEventArgs e)
+    {
+        bool m = Audio.ToggleMute(1);
+        ShowBanner("Microphone", 3, m ? "Muted" : "On", "🎤");
+    }
+
+    void Dark_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", true);
+            if (k == null) return;
+            int cur = (int)(k.GetValue("AppsUseLightTheme") ?? 1);
+            int next = cur == 1 ? 0 : 1;
+            k.SetValue("AppsUseLightTheme", next, RegistryValueKind.DWord);
+            k.SetValue("SystemUsesLightTheme", next, RegistryValueKind.DWord);
+            ShowBanner("Appearance", 3, next == 0 ? "Dark mode" : "Light mode", "🌓");
+        }
+        catch { ShowBanner("Could not change theme", 3); }
+    }
+
+    void Wifi_Click(object sender, RoutedEventArgs e) => _ = ToggleRadio(RadioKind.WiFi);
+    void Bt_Click(object sender, RoutedEventArgs e) => _ = ToggleRadio(RadioKind.Bluetooth);
+
+    async Task ToggleRadio(RadioKind kind)
+    {
+        try
+        {
+            var acc = await Radio.RequestAccessAsync();
+            if (acc != RadioAccessStatus.Allowed) { ShowBanner("Radio access denied", 4); return; }
+            var radios = await Radio.GetRadiosAsync();
+            var r = radios.FirstOrDefault(x => x.Kind == kind);
+            if (r == null) { ShowBanner(kind + " not found", 3); return; }
+            var to = r.State == RadioState.On ? RadioState.Off : RadioState.On;
+            await r.SetStateAsync(to);
+            ShowBanner(kind == RadioKind.WiFi ? "Wi-Fi" : "Bluetooth", 3, to.ToString(), kind == RadioKind.WiFi ? "📶" : "🎧");
+        }
+        catch (Exception ex) { ShowBanner(ex.Message, 4); }
+    }
+
+    // =====================================================
+    // Clipboard history
+    // =====================================================
+    readonly List<ClipItem> _clips = new();
+    string _lastClip = "";
+    uint _lastClipboardSequence;
+
+    void PollClipboard()
+    {
+        uint sequence = GetClipboardSequenceNumber();
+        if (sequence == _lastClipboardSequence) return;
+        try
+        {
+            var d = Clipboard.GetDataObject();
+            if (d == null || d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing"))
+            {
+                _lastClipboardSequence = sequence;
+                return;
+            }
+
+            if (Clipboard.ContainsText())
+            {
+                var t = Clipboard.GetText();
+                _lastClipboardSequence = sequence;
+                if (string.IsNullOrWhiteSpace(t)) return;
+                if (t != _lastClip)
+                {
+                    _lastClip = t;
+                    var ex = _clips.FirstOrDefault(c => c.Text == t);
+                    if (ex != null) _clips.Remove(ex); else ex = new ClipItem { Text = t };
+                    _clips.Insert(0, ex);
+                    while (_clips.Count > 60)
+                    {
+                        var last = _clips.LastOrDefault(c => !c.Pinned);
+                        if (last == null) break;
+                        _clips.Remove(last);
+                    }
+                    RefreshClips();
+                }
+                ShowBanner("Copied", 3, IsLink(t) ? "Link" : "Text", "📋");
+                return;
+            }
+
+            string? copiedKind = d.GetDataPresent(DataFormats.Bitmap)
+                || d.GetDataPresent(DataFormats.Dib)
+                || d.GetDataPresent("PNG")
+                    ? "Image"
+                    : d.GetDataPresent(DataFormats.FileDrop) ? "Files" : null;
+            _lastClipboardSequence = sequence;
+            if (copiedKind != null) ShowBanner("Copied", 3, copiedKind, "📋");
+        }
+        catch { }
+    }
+
+    void MarkClipboardHandled() => _lastClipboardSequence = GetClipboardSequenceNumber();
+
+    int _clipFilter;
+
+    static bool IsLink(string t) => Regex.IsMatch(t.Trim(), @"^https?://\S+$");
+
+    void RefreshClips()
+    {
+        var q = ClipSearch.Text.Trim();
+        IEnumerable<ClipItem> src = _clips;
+        if (_clipFilter == 1) src = src.Where(c => !IsLink(c.Text));
+        else if (_clipFilter == 2) src = src.Where(c => IsLink(c.Text));
+        var list = src.Where(c => q.Length == 0 || c.Text.Contains(q, StringComparison.OrdinalIgnoreCase))
+                      .OrderByDescending(c => c.Pinned).ToList();
+        var sel = ClipList.SelectedItem as ClipItem;
+        ClipList.ItemsSource = list;
+        if (sel != null && list.Contains(sel)) ClipList.SelectedItem = sel;
+        ClipCount.Text = _clips.Count + " items";
+    }
+
+    void SavePinned()
+    {
+        _st.Pinned = _clips.Where(c => c.Pinned).Select(c => c.Text).ToList();
+        _st.Save();
+    }
+
+    void ClipSearch_Changed(object sender, TextChangedEventArgs e) { if (IsLoaded) RefreshClips(); }
+
+    void Clip_Selected(object sender, SelectionChangedEventArgs e)
+    {
+        if (ClipList.SelectedItem is ClipItem it)
+        {
+            ClipDetail.Text = it.Text;
+            int words = it.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+            ClipMeta.Text = $"{(IsLink(it.Text) ? "LINK" : "TEXT")}  |  {words} words  |  {it.Text.Length} chars";
+        }
+        else
+        {
+            ClipDetail.Text = "";
+            ClipMeta.Text = "";
+        }
+    }
+
+    void ClipFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && int.TryParse(b.Tag?.ToString(), out var v)) { _clipFilter = v; RefreshClips(); }
+    }
+
+    void ClipCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipList.SelectedItem is not ClipItem it) return;
+        try { Clipboard.SetText(it.Text); MarkClipboardHandled(); _lastClip = it.Text; ShowBanner("Copied", 2, "From history", "📋"); } catch { }
+    }
+
+    void ClipPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipList.SelectedItem is not ClipItem it) return;
+        it.Pinned = !it.Pinned; SavePinned(); RefreshClips();
+    }
+
+    void ClipDel_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipList.SelectedItem is not ClipItem it) return;
+        _clips.Remove(it); SavePinned(); RefreshClips();
+    }
+
+    void ClipClear_Click(object sender, RoutedEventArgs e)
+    {
+        _clips.RemoveAll(c => !c.Pinned); RefreshClips();
+    }
+
+    // =====================================================
+    // Notes
+    // =====================================================
+    void Notes_Changed(object sender, TextChangedEventArgs e) { if (IsLoaded) _st.Notes = NotesBox.Text; }
+    void Notes_Lost(object sender, KeyboardFocusChangedEventArgs e) { _st.Save(); }
+
+    // =====================================================
+    // File shelf (drop in, drag out)
+    // =====================================================
+    readonly List<ShelfItem> _shelf = new();
+    Point _dragStart;
+
+    void RefreshShelf() => ShelfList.ItemsSource = _shelf.ToList();
+
+    void Notch_DragEnter(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            if (!_open) Expand(true);
+            ShowTab(3);
+            e.Effects = DragDropEffects.Copy;
+        }
+        else e.Effects = DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    void Notch_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+        {
+            foreach (var f in files)
+                if (!_shelf.Any(x => x.Path == f)) _shelf.Add(new ShelfItem { Path = f });
+            RefreshShelf();
+        }
+        e.Handled = true;
+    }
+
+    void Shelf_Down(object sender, MouseButtonEventArgs e) => _dragStart = e.GetPosition(null);
+
+    void Shelf_Move(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        var d = e.GetPosition(null) - _dragStart;
+        if (Math.Abs(d.X) < 8 && Math.Abs(d.Y) < 8) return;
+        if (ShelfList.SelectedItem is not ShelfItem it) return;
+        _busy = true;
+        try { DragDrop.DoDragDrop(ShelfList, new DataObject(DataFormats.FileDrop, new[] { it.Path }), DragDropEffects.Copy | DragDropEffects.Move); }
+        finally { _busy = false; }
+    }
+
+    void ShelfClear_Click(object sender, RoutedEventArgs e) { _shelf.Clear(); RefreshShelf(); }
+
+    // =====================================================
+    // Launcher
+    // =====================================================
+    void RefreshLaunch() => LaunchList.ItemsSource = _st.Launch.ToList();
+
+    static string NormalizeTarget(string t)
+    {
+        t = t.Trim().Trim('"');
+        if (t.Contains("://") || File.Exists(t) || Directory.Exists(t)) return t;
+        if (t.Contains('.') && !t.Contains(' ')) return "https://" + t;
+        return t;
+    }
+
+    void Launch_Selected(object sender, SelectionChangedEventArgs e)
+    {
+        if (LaunchList.SelectedItem is not LaunchItem it) return;
+        try { Process.Start(new ProcessStartInfo(NormalizeTarget(it.Target)) { UseShellExecute = true }); }
+        catch { ShowBanner("Could not open " + it.Name, 3); }
+        LaunchList.SelectedIndex = -1;
+    }
+
+    void LaunchAdd_Click(object sender, RoutedEventArgs e)
+    {
+        var n = LaunchName.Text.Trim();
+        var t = LaunchTarget.Text.Trim();
+        if (n.Length == 0 || t.Length == 0) return;
+        _st.Launch.Add(new LaunchItem { Name = n, Target = t });
+        _st.Save();
+        LaunchName.Clear(); LaunchTarget.Clear();
+        RefreshLaunch();
+    }
+
+    void LaunchRemove_Click(object sender, RoutedEventArgs e)
+    {
+        var n = LaunchName.Text.Trim();
+        _st.Launch.RemoveAll(x => string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase));
+        _st.Save(); RefreshLaunch();
+    }
+
+    // =====================================================
+    // Downloads (approximate: shows files still being written)
+    // =====================================================
+    string _dl = "";
+
+    void ScanDownloads()
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (!Directory.Exists(dir)) return;
+            var exts = new[] { ".crdownload", ".part", ".download", ".opdownload", ".tmp" };
+            var active = new DirectoryInfo(dir).EnumerateFiles()
+                .Where(f => exts.Contains(f.Extension.ToLowerInvariant()) && DateTime.Now - f.LastWriteTime < TimeSpan.FromSeconds(10))
+                .ToList();
+            if (active.Count == 0)
+            {
+                _dl = "";
+                DownloadsText.Text = "No active downloads";
+            }
+            else
+            {
+                var f = active[0];
+                string size = $"{f.Length / 1048576.0:F1} MB";
+                _dl = size;
+                DownloadsText.Text = string.Join("\n", active.Select(a => Path.GetFileNameWithoutExtension(a.Name) + "  " + $"{a.Length / 1048576.0:F1} MB"));
+            }
+        }
+        catch { }
+    }
+
+    // =====================================================
+    // Timer / Pomodoro
+    // =====================================================
+    bool _timerRunning;
+    DateTime _timerEnd;
+    int _pomo; // 0 none, 1 focus, 2 break
+
+    string FormatRemaining()
+    {
+        var r = _timerEnd - DateTime.Now;
+        if (r < TimeSpan.Zero) r = TimeSpan.Zero;
+        return $"{(int)r.TotalMinutes:00}:{r.Seconds:00}";
+    }
+
+    void TimerStart_Click(object sender, RoutedEventArgs e)
+    {
+        if (!double.TryParse(TimerMin.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var m) || m <= 0) return;
+        _pomo = 0; _timerEnd = DateTime.Now.AddMinutes(m); _timerRunning = true;
+    }
+
+    void TimerPomo_Click(object sender, RoutedEventArgs e)
+    {
+        _pomo = 1; _timerEnd = DateTime.Now.AddMinutes(25); _timerRunning = true;
+        ShowBanner("Focus", 4, "25 minutes", "⏱");
+    }
+
+    void TimerStop_Click(object sender, RoutedEventArgs e) { _timerRunning = false; _pomo = 0; TimerText.Text = "--:--"; }
+
+    void TimerTick()
+    {
+        if (!_timerRunning) return;
+        TimerText.Text = FormatRemaining();
+        if (DateTime.Now < _timerEnd) return;
+        if (_pomo == 1) { _pomo = 2; _timerEnd = DateTime.Now.AddMinutes(5); ShowBanner("Focus done", 12, "Break for 5 minutes", "⏱"); }
+        else if (_pomo == 2) { _pomo = 1; _timerEnd = DateTime.Now.AddMinutes(25); ShowBanner("Break over", 12, "Back to focus", "⏱"); }
+        else { _timerRunning = false; TimerText.Text = "--:--"; ShowBanner("Timer finished", 12, "", "⏱"); }
+    }
+
+    // =====================================================
+    // Reminders and events
+    // =====================================================
+    void RefreshEvents()
+    {
+        var upcoming = _st.Events.Where(x => !x.Done && x.When >= DateTime.Now)
+            .OrderBy(x => x.When).ToList();
+        EventList.ItemsSource = upcoming;
+        var next = upcoming.FirstOrDefault();
+        NextText.Text = next != null ? $"Next: {next.Text}, {next.When:ddd HH:mm}"
+            : GetNextHolidayText() ?? "No upcoming events";
+    }
+
+    string? GetNextHolidayText()
+    {
+        var holidays = _holidays
+            .Where(x => x.Date.Date >= DateTime.Today)
+            .OrderBy(x => x.Date)
+            .Take(2)
+            .ToList();
+        if (holidays.Count == 0) return null;
+
+        return string.Join("\n\n", holidays.Select(holiday =>
+        {
+            int days = (holiday.Date.Date - DateTime.Today).Days;
+            string countdown = days switch
+            {
+                0 => "Today",
+                1 => "Tomorrow",
+                _ => $"in {days}d"
+            };
+            return $"{holiday.Name} · {holiday.Date:dd/MM/yyyy} ({countdown})";
+        }));
+    }
+
+    void EventAdd_Click(object sender, RoutedEventArgs e)
+    {
+        var text = EventText.Text.Trim();
+        if (text.Length == 0) return;
+        DateTime when;
+        var w = EventWhen.Text.Trim();
+        if (double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out var mins)) when = DateTime.Now.AddMinutes(mins);
+        else if (!DateTime.TryParse(w, out when)) { ShowBanner("Use minutes (15) or a date and time", 5); return; }
+        _st.Events.Add(new EventItem { Text = text, When = when });
+        _st.Save();
+        EventText.Clear();
+        RefreshEvents();
+    }
+
+    void EventDel_Click(object sender, RoutedEventArgs e)
+    {
+        if (EventList.SelectedItem is not EventItem it) return;
+        _st.Events.Remove(it); _st.Save(); RefreshEvents();
+    }
+
+    void CheckEvents()
+    {
+        bool changed = false;
+        foreach (var x in _st.Events.Where(v => !v.Done && v.When <= DateTime.Now).ToList())
+        {
+            x.Done = true; changed = true;
+            ShowBanner("Reminder", 20, x.Text, "⏰");
+        }
+        if (changed) { _st.Save(); RefreshEvents(); }
+        _ = EnsureHolidaysLoaded();
+        CheckHolidayAlert();
+    }
+
+    async Task EnsureHolidaysLoaded()
+    {
+        if (_holidaysLoaded || _holidaysLoading) return;
+        _holidaysLoading = true;
+
+        int year = DateTime.Now.Year;
+        ApplyHolidayList(GetBuiltInHolidays(year));
+
+        try
+        {
+            var liveHolidays = new List<HolidayItem>();
+            foreach (int holidayYear in new[] { year, year + 1 })
+            {
+                string json = await Http.GetStringAsync(
+                    $"https://date.nager.at/api/v3/PublicHolidays/{holidayYear}/LK");
+                using JsonDocument document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind != JsonValueKind.Array) continue;
+
+                foreach (JsonElement holiday in document.RootElement.EnumerateArray())
+                {
+                    if (!holiday.TryGetProperty("date", out JsonElement dateElement)) continue;
+                    string? dateText = dateElement.GetString();
+                    if (!DateTime.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                            DateTimeStyles.None, out DateTime date)) continue;
+
+                    string name = "";
+                    if (holiday.TryGetProperty("localName", out JsonElement localName))
+                        name = localName.GetString() ?? "";
+                    if (string.IsNullOrWhiteSpace(name)
+                        && holiday.TryGetProperty("name", out JsonElement englishName))
+                        name = englishName.GetString() ?? "";
+                    if (!string.IsNullOrWhiteSpace(name))
+                        liveHolidays.Add(new HolidayItem(date.Date, name.Trim()));
+                }
+            }
+
+            if (liveHolidays.Count > 0)
+                ApplyHolidayList(GetBuiltInHolidays(year).Concat(liveHolidays).ToList());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or
+                                    TaskCanceledException or InvalidOperationException)
+        {
+            HolidayText.Text = _holidays.Count == 0 ? "Offline holiday calendar"
+                : string.Join("\n", _holidays.Take(4).Select(h => $"{h.Date:dd/MM/yyyy}   {h.Name}"));
+        }
+        finally
+        {
+            _holidaysLoading = false;
+            _holidaysLoaded = true;
+            RefreshEvents();
+            CheckHolidayAlert();
+        }
+    }
+
+    void ApplyHolidayList(IEnumerable<HolidayItem> holidays)
+    {
+        _holidays.Clear();
+        _holidays.AddRange(holidays
+            .Where(x => x.Date.Date >= DateTime.Today && !string.IsNullOrWhiteSpace(x.Name))
+            .GroupBy(x => x.Date.Date)
+            .Select(group => group.First())
+            .OrderBy(x => x.Date));
+        HolidayText.Text = _holidays.Count == 0 ? "None found"
+            : string.Join("\n", _holidays.Take(4).Select(h => $"{h.Date:dd/MM/yyyy}   {h.Name}"));
+        RefreshEvents();
+    }
+
+    static List<HolidayItem> GetBuiltInHolidays(int year)
+    {
+        var holidays = new List<HolidayItem>();
+        foreach (int holidayYear in new[] { year, year + 1 })
+        {
+            holidays.AddRange(new[]
+            {
+                new HolidayItem(new DateTime(holidayYear, 1, 1), "New Year's Day"),
+                new HolidayItem(new DateTime(holidayYear, 2, 4), "Independence Day"),
+                new HolidayItem(new DateTime(holidayYear, 4, 13), "Day Prior to Sinhala & Tamil New Year"),
+                new HolidayItem(new DateTime(holidayYear, 4, 14), "Tamil & Sinhala New Year"),
+                new HolidayItem(new DateTime(holidayYear, 5, 1), "May Day"),
+                new HolidayItem(new DateTime(holidayYear, 12, 25), "Christmas Day")
+            });
+            AddSriLankaPoyaDays(holidays, holidayYear);
+        }
+
+        return holidays
+            .GroupBy(x => x.Date.Date)
+            .Select(group => new HolidayItem(group.Key,
+                string.Join(" / ", group.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase))))
+            .OrderBy(x => x.Date)
+            .ToList();
+    }
+
+    static void AddSriLankaPoyaDays(List<HolidayItem> holidays, int year)
+    {
+        if (year == 2026)
+        {
+            holidays.AddRange(new[]
+            {
+                new HolidayItem(new DateTime(2026, 1, 3), "Duruthu Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 2, 1), "Navam Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 3, 2), "Medin Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 4, 1), "Bak Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 5, 1), "Vesak Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 5, 31), "Day after Vesak Full Moon Poya"),
+                new HolidayItem(new DateTime(2026, 6, 29), "Poson Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 7, 29), "Esala Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 8, 27), "Nikini Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 9, 26), "Binara Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 10, 25), "Vap Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 11, 24), "Il Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2026, 12, 23), "Unduvap Full Moon Poya Day")
+            });
+        }
+        else if (year == 2027)
+        {
+            holidays.AddRange(new[]
+            {
+                new HolidayItem(new DateTime(2027, 1, 3), "Duruthu Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 2, 1), "Navam Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 3, 2), "Medin Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 3, 31), "Bak Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 4, 29), "Vesak Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 5, 28), "Adhi Vesak / Poson Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 6, 26), "Esala Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 7, 25), "Esala Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 8, 24), "Nikini Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 9, 22), "Binara Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 10, 21), "Vap Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 11, 20), "Il Full Moon Poya Day"),
+                new HolidayItem(new DateTime(2027, 12, 18), "Unduvap Full Moon Poya Day")
+            });
+        }
+    }
+
+    void InitializeHolidayAlertSchedule() => EnsureHolidayAlertSchedule(prepareForSession: true);
+
+    void EnsureHolidayAlertSchedule(bool prepareForSession = false)
+    {
+        string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        bool changed = false;
+        if (!string.Equals(_st.HolidayAlertDate, today, StringComparison.Ordinal))
+        {
+            _st.HolidayAlertDate = today;
+            _st.HolidayAlertCount = 0;
+            _st.HolidayAlertLastShownUtc = null;
+            _st.HolidayAlertSlotsMinutes = GenerateHolidayAlertSlots();
+            changed = true;
+            prepareForSession = true;
+        }
+
+        int alertCount = Math.Clamp(_st.HolidayAlertCount, 0, 3);
+        if (alertCount != _st.HolidayAlertCount)
+        {
+            _st.HolidayAlertCount = alertCount;
+            changed = true;
+        }
+
+        var slots = (_st.HolidayAlertSlotsMinutes ?? new List<int>())
+            .Where(x => x is >= 0 and < 1440)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToList();
+        if (slots.Count != 3 || slots[1] - slots[0] < 180 || slots[2] - slots[1] < 180)
+        {
+            slots = GenerateHolidayAlertSlots();
+            changed = true;
+            prepareForSession = true;
+        }
+
+        if (prepareForSession && alertCount < 3)
+        {
+            int earliest = (int)Math.Ceiling(DateTime.Now.TimeOfDay.TotalMinutes);
+            TimeSpan startupWait = TimeSpan.FromMinutes(10) - (DateTime.UtcNow - _startupUtc);
+            if (startupWait > TimeSpan.Zero)
+            {
+                DateTime firstAllowed = DateTime.Now.Add(startupWait);
+                earliest = firstAllowed.Date == DateTime.Today
+                    ? Math.Max(earliest, (int)Math.Ceiling(firstAllowed.TimeOfDay.TotalMinutes))
+                    : 1440;
+            }
+
+            if (_st.HolidayAlertLastShownUtc is DateTime lastShownUtc)
+            {
+                DateTime nextAllowed = lastShownUtc.ToLocalTime().AddHours(3);
+                earliest = nextAllowed.Date == DateTime.Today
+                    ? Math.Max(earliest, (int)Math.Ceiling(nextAllowed.TimeOfDay.TotalMinutes))
+                    : 1440;
+            }
+
+            if (slots[alertCount] < earliest)
+            {
+                List<int>? adjusted = BuildRemainingAlertSlots(alertCount, earliest, slots);
+                if (adjusted != null)
+                {
+                    slots = adjusted;
+                    changed = true;
+                }
+            }
+        }
+
+        if (!(_st.HolidayAlertSlotsMinutes?.SequenceEqual(slots) ?? false))
+        {
+            _st.HolidayAlertSlotsMinutes = slots;
+            changed = true;
+        }
+        if (changed) _st.Save();
+    }
+
+    List<int> GenerateHolidayAlertSlots()
+    {
+        List<int>? slots = BuildRemainingAlertSlots(0, 0, new List<int>());
+        return slots ?? new List<int> { 180, 720, 1260 };
+    }
+
+    List<int>? BuildRemainingAlertSlots(int count, int earliest, IReadOnlyList<int> existing)
+    {
+        int remaining = 3 - count;
+        if (remaining <= 0) return existing.Take(3).ToList();
+        if (earliest > 1439 || earliest < 0) return null;
+
+        var slots = existing.Take(count).ToList();
+        int minimum = earliest;
+        if (slots.Count > 0) minimum = Math.Max(minimum, slots[^1] + 180);
+
+        for (int i = 0; i < remaining; i++)
+        {
+            int maximum = 1439 - (remaining - i - 1) * 180;
+            if (minimum > maximum) return null;
+            int minute = _rnd.Next(minimum, maximum + 1);
+            slots.Add(minute);
+            minimum = minute + 180;
+        }
+
+        return slots;
+    }
+
+    void CheckHolidayAlert()
+    {
+        EnsureHolidayAlertSchedule();
+        if (DateTime.UtcNow - _startupUtc < TimeSpan.FromMinutes(10)) return;
+        if (!_holidaysLoaded) return;
+        if (_st.HolidayAlertCount >= 3) return;
+
+        var holiday = _holidays
+            .Where(x => x.Date.Date >= DateTime.Today)
+            .Select(x => new { x.Date, x.Name, Days = (x.Date.Date - DateTime.Today).Days })
+            .Where(x => x.Days <= 3)
+            .OrderBy(x => x.Date)
+            .FirstOrDefault();
+        if (holiday == null) return;
+
+        string key = $"{holiday.Date:yyyy-MM-dd}|{holiday.Name}";
+        int slotIndex = _st.HolidayAlertCount;
+        string alertKey = $"{key}|{slotIndex}";
+        if (string.Equals(alertKey, _notifiedHolidayKey, StringComparison.Ordinal)) return;
+
+        int currentMinute = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+        if (slotIndex >= _st.HolidayAlertSlotsMinutes.Count
+            || currentMinute < _st.HolidayAlertSlotsMinutes[slotIndex]) return;
+
+        if (_st.HolidayAlertLastShownUtc is DateTime lastShownUtc
+            && DateTime.UtcNow - lastShownUtc < TimeSpan.FromHours(3)) return;
+
+        _notifiedHolidayKey = alertKey;
+        _st.HolidayAlertCount++;
+        _st.HolidayAlertLastShownUtc = DateTime.UtcNow;
+        _st.Save();
+
+        string countdown = holiday.Days switch
+        {
+            0 => "Today",
+            1 => "Tomorrow",
+            _ => $"In {holiday.Days} days"
+        };
+        ShowBanner("Holiday", 20, $"{holiday.Name} · {countdown}", "🎉");
+    }
+
+    void BannerShow_Click(object sender, RoutedEventArgs e)
+    {
+        var t = BannerBox.Text.Trim();
+        if (t.Length > 0) ShowBanner(t, 3600);
+    }
+
+    void BannerClear_Click(object sender, RoutedEventArgs e)
+    {
+        _bannerIcon = _bannerTitle = _bannerSub = null;
+        _bannerUntil = DateTime.MinValue;
+        RefreshCollapsed();
+    }
+
+    // =====================================================
+    // Screenshot and OCR
+    // =====================================================
+    async Task<(int x, int y, int w, int h)?> PickRegion()
+    {
+        _busy = true;
+        Expand(false);
+        Notch.Visibility = Visibility.Hidden;
+        var cw = new CaptureWindow();
+        cw.ShowDialog();
+        Notch.Visibility = Visibility.Visible;
+        _busy = false;
+        if (cw.Result == null) return null;
+        await Task.Delay(250);
+        return cw.Result;
+    }
+
+    async void Shot_Click(object sender, RoutedEventArgs e)
+    {
+        var r = await PickRegion();
+        if (r == null) return;
+        var (x, y, w, h) = r.Value;
+        var bmp = Capture(x, y, w, h);
+        try { Clipboard.SetImage(bmp); MarkClipboardHandled(); } catch { }
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MyNotch");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"shot-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using var fs = File.Create(file);
+            enc.Save(fs);
+            ShowBanner("Screenshot saved", 4);
+        }
+        catch { ShowBanner("Screenshot copied", 3); }
+    }
+
+    async void Ocr_Click(object sender, RoutedEventArgs e)
+    {
+        var r = await PickRegion();
+        if (r == null) return;
+        var (x, y, w, h) = r.Value;
+        try
+        {
+            var bmp = Capture(x, y, w, h);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+
+            var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            var writer = new Windows.Storage.Streams.DataWriter(ras);
+            writer.WriteBytes(ms.ToArray());
+            await writer.StoreAsync();
+            writer.DetachStream();
+            ras.Seek(0);
+
+            var dec = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras);
+            var sb = await dec.GetSoftwareBitmapAsync();
+            var eng = Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
+            if (eng == null) { ShowBanner("No OCR language installed", 5); return; }
+            var res = await eng.RecognizeAsync(sb);
+            if (string.IsNullOrWhiteSpace(res.Text)) { ShowBanner("No text found", 4); return; }
+            Clipboard.SetText(res.Text);
+            MarkClipboardHandled();
+            _lastClip = res.Text;
+            ShowBanner("Copied", 4, "Text from screen", "🔤");
+        }
+        catch (Exception ex) { ShowBanner("OCR failed: " + ex.Message, 6); }
+    }
+
+    void Tele_Click(object sender, RoutedEventArgs e) => new TeleprompterWindow(TeleBox.Text).Show();
+
+    // =====================================================
+    // Speed test and latency
+    // =====================================================
+    readonly Queue<long> _pings = new();
+
+    async void Speed_Click(object sender, RoutedEventArgs e)
+    {
+        SpeedText.Text = "Testing...";
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+            var sw = Stopwatch.StartNew();
+            using var resp = await client.GetAsync("https://speed.cloudflare.com/__down?bytes=20000000", HttpCompletionOption.ResponseHeadersRead);
+            using var st = await resp.Content.ReadAsStreamAsync();
+            var buf = new byte[81920];
+            long total = 0; int n;
+            while ((n = await st.ReadAsync(buf)) > 0) total += n;
+            sw.Stop();
+            double mbps = total * 8 / 1e6 / sw.Elapsed.TotalSeconds;
+            SpeedText.Text = $"Download {mbps:F1} Mbps  ({total / 1e6:F0} MB in {sw.Elapsed.TotalSeconds:F1} s)";
+        }
+        catch (Exception ex) { SpeedText.Text = "Failed: " + ex.Message; }
+    }
+
+    async Task PingOnce()
+    {
+        try
+        {
+            using var p = new System.Net.NetworkInformation.Ping();
+            var r = await p.SendPingAsync("1.1.1.1", 1000);
+            long ms = r.Status == System.Net.NetworkInformation.IPStatus.Success ? r.RoundtripTime : -1;
+            _pings.Enqueue(ms);
+            while (_pings.Count > 24) _pings.Dequeue();
+            LatencyText.Text = ms < 0 ? "Latency: timeout" : $"Latency: {ms} ms";
+            LatencyPanel.Children.Clear();
+            foreach (var v in _pings)
+            {
+                LatencyPanel.Children.Add(new Rectangle
+                {
+                    Width = 6,
+                    Margin = new Thickness(0, 0, 2, 0),
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Height = v < 0 ? 50 : Math.Clamp(v / 3.0, 3, 50),
+                    Fill = v < 0 ? Brushes.IndianRed : (Brush)Resources["Accent"]
+                });
+            }
+        }
+        catch { }
+    }
+
+    // =====================================================
+    // Converter (units and currency)
+    // =====================================================
+    static readonly Dictionary<string, (string cat, double f)> Units = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["mm"] = ("L", 0.001),
+        ["cm"] = ("L", 0.01),
+        ["m"] = ("L", 1),
+        ["km"] = ("L", 1000),
+        ["in"] = ("L", 0.0254),
+        ["ft"] = ("L", 0.3048),
+        ["yd"] = ("L", 0.9144),
+        ["mi"] = ("L", 1609.344),
+        ["g"] = ("M", 0.001),
+        ["kg"] = ("M", 1),
+        ["lb"] = ("M", 0.45359237),
+        ["oz"] = ("M", 0.028349523),
+        ["ml"] = ("V", 0.001),
+        ["l"] = ("V", 1),
+        ["gal"] = ("V", 3.785411784)
+    };
+
+    static readonly Dictionary<string, string[]> UnitChoices = new(StringComparer.Ordinal)
+    {
+        ["Currency"] = new[] { "USD", "INR", "EUR", "GBP", "JPY", "AUD", "CAD", "SGD", "AED", "LKR" },
+        ["Length"] = new[] { "mm", "cm", "m", "km", "in", "ft", "mi" },
+        ["Mass"] = new[] { "mg", "g", "kg", "oz", "lb" },
+        ["Volume"] = new[] { "ml", "l", "gal" },
+        ["Temperature"] = new[] { "C", "F", "K" }
+    };
+
+    static readonly Dictionary<string, (string Name, string Code)[]> CommonUnits = new(StringComparer.Ordinal)
+    {
+        ["Currency"] = new[] { ("Euro", "EUR"), ("British Pound", "GBP"), ("Japanese Yen", "JPY") },
+        ["Length"] = new[] { ("Metre", "m"), ("Foot", "ft"), ("Mile", "mi") },
+        ["Mass"] = new[] { ("Kilogram", "kg"), ("Pound", "lb"), ("Ounce", "oz") },
+        ["Volume"] = new[] { ("Litre", "l"), ("Millilitre", "ml"), ("Gallon", "gal") },
+        ["Temperature"] = new[] { ("Celsius", "C"), ("Fahrenheit", "F"), ("Kelvin", "K") }
+    };
+
+    Dictionary<string, double>? _rates;
+    Task? _ratesTask;
+    DateTime _ratesUpdatedAt;
+    string? _ratesError;
+    int _convRequestId;
+    bool _unitsInitializing;
+    readonly List<string> _unitRecents = new();
+    readonly Dictionary<string, (TextBlock Time, TextBlock Offset)> _worldClockLabels = new(StringComparer.OrdinalIgnoreCase);
+
+    void InitializeUnits()
+    {
+        _unitsInitializing = true;
+        UnitCategoryCombo.ItemsSource = UnitChoices.Keys.ToArray();
+        UnitCategoryCombo.SelectedItem = "Currency";
+        UnitInput.Text = "249";
+        ConfigureUnitChoices("Currency");
+        _unitsInitializing = false;
+        UpdateUnits();
+        UpdateUnitRecents();
+    }
+
+    void ConfigureUnitChoices(string category)
+    {
+        string from = category switch
+        {
+            "Currency" => "USD",
+            "Length" => "km",
+            "Mass" => "kg",
+            "Volume" => "l",
+            _ => "C"
+        };
+        string to = category switch
+        {
+            "Currency" => "INR",
+            "Length" => "mi",
+            "Mass" => "lb",
+            "Volume" => "gal",
+            _ => "F"
+        };
+        string[] units = UnitChoices[category];
+        UnitFromCombo.ItemsSource = units;
+        UnitToCombo.ItemsSource = units;
+        UnitFromCombo.SelectedItem = from;
+        UnitToCombo.SelectedItem = to;
+    }
+
+    void UnitCategory_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_unitsInitializing || UnitCategoryCombo.SelectedItem is not string category) return;
+        _unitsInitializing = true;
+        ConfigureUnitChoices(category);
+        _unitsInitializing = false;
+        UpdateUnits();
+    }
+
+    void UnitUnit_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_unitsInitializing) UpdateUnits();
+    }
+
+    void UnitInput_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (!_unitsInitializing && IsLoaded) UpdateUnits();
+    }
+
+    void UnitsSwap_Click(object sender, RoutedEventArgs e)
+    {
+        if (UnitFromCombo.SelectedItem is not string from || UnitToCombo.SelectedItem is not string to) return;
+        _unitsInitializing = true;
+        UnitFromCombo.SelectedItem = to;
+        UnitToCombo.SelectedItem = from;
+        _unitsInitializing = false;
+        UpdateUnits();
+    }
+
+    static bool TryUnitConversion(double value, string category, string from, string to, out double result)
+    {
+        if (category == "Temperature")
+        {
+            result = FromC(ToC(value, from.ToLowerInvariant()), to.ToLowerInvariant());
+            return true;
+        }
+        if (Units.TryGetValue(from.ToLowerInvariant(), out var source) &&
+            Units.TryGetValue(to.ToLowerInvariant(), out var target) && source.cat == target.cat)
+        {
+            result = value * source.f / target.f;
+            return true;
+        }
+        result = 0;
+        return false;
+    }
+
+    bool TryConvertCurrency(double value, string from, string to, out double result)
+    {
+        if (_rates != null &&
+            _rates.TryGetValue(from.ToUpperInvariant(), out double source) &&
+            _rates.TryGetValue(to.ToUpperInvariant(), out double target) && source != 0)
+        {
+            result = value / source * target;
+            return true;
+        }
+        result = 0;
+        return false;
+    }
+
+    void UpdateUnits()
+    {
+        if (!_unitsInitializing && UnitFromCombo.SelectedItem is string from &&
+            UnitToCombo.SelectedItem is string to && UnitCategoryCombo.SelectedItem is string category)
+        {
+            if (!double.TryParse(UnitInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+            {
+                UnitOutput.Text = "—";
+                UnitRateStatus.Text = "Enter a valid amount";
+                UpdateUnitCommon(category, 0, from, false);
+                return;
+            }
+
+            bool converted = category == "Currency"
+                ? TryConvertCurrency(value, from, to, out double resultCurrency)
+                : TryUnitConversion(value, category, from, to, out resultCurrency);
+
+            if (converted)
+            {
+                UnitOutput.Text = resultCurrency.ToString("0.###", CultureInfo.InvariantCulture);
+                UnitRateStatus.Text = category == "Currency"
+                    ? $"Live rates · updated {_ratesUpdatedAt:HH:mm}"
+                    : $"{category} conversion · instant";
+            }
+            else
+            {
+                UnitOutput.Text = _ratesTask is { IsCompleted: false } ? "Loading…" : "—";
+                UnitRateStatus.Text = _ratesTask is { IsCompleted: false }
+                    ? "Loading live currency rates..."
+                    : _ratesError == null ? "Rates unavailable · refresh to retry" : "Live rates unavailable · refresh to retry";
+            }
+            UnitRateStatus.ToolTip = _ratesError;
+            UpdateUnitCommon(category, value, from, true);
+            return;
+        }
+        UpdateUnitCommon(UnitCategoryCombo.SelectedItem as string ?? "Currency", 0, "", false);
+    }
+
+    void UpdateUnitCommon(string category, double value, string from, bool hasInput)
+    {
+        UnitCommonPanel.Children.Clear();
+        foreach (var (name, code) in CommonUnits[category])
+        {
+            string converted = hasInput &&
+                (category == "Currency"
+                    ? TryConvertCurrency(value, from, code, out double result)
+                    : TryUnitConversion(value, category, from, code, out result))
+                ? result.ToString("0.###", CultureInfo.InvariantCulture)
+                : "—";
+            var row = new Grid { Margin = new Thickness(0, 3, 0, 5) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new TextBlock
+            {
+                Text = name,
+                FontSize = 14,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var resultText = new TextBlock
+            {
+                Text = $"{converted}  {code}",
+                FontSize = 14,
+                Foreground = Br("#A3A5B1"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(resultText, 1);
+            row.Children.Add(resultText);
+            UnitCommonPanel.Children.Add(row);
+        }
+    }
+
+    void UnitsSaveRecent_Click(object sender, RoutedEventArgs e)
+    {
+        if (UnitOutput.Text is "—" or "Loading…" ||
+            UnitFromCombo.SelectedItem is not string from ||
+            UnitToCombo.SelectedItem is not string to ||
+            !double.TryParse(UnitInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+            return;
+        string recent = $"{value:0.###} {from} → {UnitOutput.Text} {to}";
+        _unitRecents.Remove(recent);
+        _unitRecents.Insert(0, recent);
+        if (_unitRecents.Count > 3) _unitRecents.RemoveAt(_unitRecents.Count - 1);
+        UpdateUnitRecents();
+    }
+
+    void UpdateUnitRecents()
+    {
+        UnitRecentPanel.Children.Clear();
+        if (_unitRecents.Count == 0)
+        {
+            UnitRecentPanel.Children.Add(new TextBlock
+            {
+                Text = "Your saved conversions appear here",
+                FontSize = 13,
+                Foreground = Br("#70727D"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            return;
+        }
+        foreach (string recent in _unitRecents)
+            UnitRecentPanel.Children.Add(new TextBlock
+            {
+                Text = recent,
+                FontSize = 13,
+                Foreground = Br("#A3A5B1"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+    }
+
+    async void RatesRefresh_Click(object sender, RoutedEventArgs e) => await LoadRates();
+
+    Task LoadRates()
+    {
+        if (_ratesTask is { IsCompleted: false }) return _ratesTask;
+        _ratesError = null;
+        _ratesTask = LoadRatesCore();
+        if (IsLoaded && UnitRateStatus != null) UpdateUnits();
+        return _ratesTask;
+    }
+
+    async Task LoadRatesCore()
+    {
+        try
+        {
+            var response = await Http.GetStringAsync("https://open.er-api.com/v6/latest/USD");
+            using var document = JsonDocument.Parse(response);
+            var rates = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rate in document.RootElement.GetProperty("rates").EnumerateObject())
+                rates[rate.Name] = rate.Value.GetDouble();
+            if (!rates.ContainsKey("USD")) throw new JsonException("The response did not include USD rates.");
+            _rates = rates;
+            _ratesUpdatedAt = DateTime.Now;
+            _ratesError = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidOperationException)
+        {
+            _ratesError = ex.Message;
+        }
+        finally
+        {
+            if (IsLoaded && UnitRateStatus != null) UpdateUnits();
+        }
+    }
+
+    static double ToC(double v, string u) => u == "c" ? v : u == "f" ? (v - 32) * 5 / 9 : v - 273.15;
+    static double FromC(double x, string u) => u == "c" ? x : u == "f" ? x * 9 / 5 + 32 : x + 273.15;
+
+    async void Conv_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        int requestId = ++_convRequestId;
+        var m = Regex.Match(ConvInput.Text.Trim(), @"^([\d.,\-]+)\s*([a-zA-Z]+)\s*(?:to|in|->)\s*([a-zA-Z]+)$", RegexOptions.IgnoreCase);
+        if (!m.Success) { ConvResult.Text = "5 km to mi,  100 usd to inr,  30 c to f"; return; }
+        if (!double.TryParse(m.Groups[1].Value.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
+        string a = m.Groups[2].Value.ToLowerInvariant(), b = m.Groups[3].Value.ToLowerInvariant();
+        string? res = null;
+        var temps = new[] { "c", "f", "k" };
+        if (temps.Contains(a) && temps.Contains(b)) res = $"{FromC(ToC(v, a), b):0.##} {b.ToUpperInvariant()}";
+        else if (Units.TryGetValue(a, out var ua) && Units.TryGetValue(b, out var ub) && ua.cat == ub.cat) res = $"{v * ua.f / ub.f:0.####} {b}";
+        else if (a.Length == 3 && b.Length == 3)
+        {
+            ConvResult.Text = "Loading rates...";
+            if (_rates == null) await LoadRates();
+            if (requestId != _convRequestId) return;
+            if (TryConvertCurrency(v, a, b, out double converted))
+                res = $"{converted:0.##} {b.ToUpperInvariant()}";
+            else if (_ratesError != null)
+                res = "Live currency rates unavailable";
+        }
+        ConvResult.Text = res ?? "Unknown units";
+    }
+
+    // =====================================================
+    // Weather, world clock, Bluetooth battery
+    // =====================================================
+    bool _weatherLoaded, _weatherLoading;
+    int _weatherRequestId, _weatherView;
+    WeatherSnapshot? _weatherSnapshot;
+
+    sealed record WeatherHour(DateTime Time, double TemperatureC, int Code);
+    sealed record WeatherDay(DateTime Date, double LowC, double HighC, int Code, string Sunrise, string Sunset);
+    sealed record WeatherSnapshot(
+        string City, double TemperatureC, double FeelsLikeC, double Humidity, double WindKmh,
+        int Code, bool IsDay, double TodayHighC, double TodayLowC, DateTime Updated,
+        IReadOnlyList<WeatherHour> Hours, IReadOnlyList<WeatherDay> Days);
+
+    void WeatherGo_Click(object sender, RoutedEventArgs e)
+    {
+        _st.City = CityBox.Text.Trim();
+        _st.Save();
+        WeatherCityName.Text = string.IsNullOrWhiteSpace(_st.City) ? "Choose a city" : _st.City;
+        CityBox.Visibility = Visibility.Collapsed;
+        WeatherGoBtn.Visibility = Visibility.Collapsed;
+        WeatherChangeCityBtn.Visibility = Visibility.Visible;
+        _weatherLoaded = false;
+        _weatherSnapshot = null;
+        _ = LoadWeather();
+    }
+
+    void WeatherChangeCity_Click(object sender, RoutedEventArgs e)
+    {
+        CityBox.Text = _st.City;
+        CityBox.Visibility = Visibility.Visible;
+        WeatherGoBtn.Visibility = Visibility.Visible;
+        WeatherChangeCityBtn.Visibility = Visibility.Collapsed;
+        CityBox.Focus();
+        CityBox.SelectAll();
+    }
+
+    void WeatherRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        _weatherLoaded = false;
+        _ = LoadWeather();
+    }
+
+    void WeatherUnit_Click(object sender, RoutedEventArgs e)
+    {
+        _st.WeatherFahrenheit = !_st.WeatherFahrenheit;
+        _st.Save();
+        WeatherUnitBtn.Content = _st.WeatherFahrenheit ? "°F" : "°C";
+        RenderWeather();
+    }
+
+    void WeatherView_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && int.TryParse(button.Tag?.ToString(), out int view))
+            SetWeatherView(view);
+    }
+
+    void SetWeatherView(int view)
+    {
+        _weatherView = Math.Clamp(view, 0, 2);
+        HourlyWeatherPanel.Visibility = _weatherView == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FiveDayWeatherPanel.Visibility = _weatherView == 1 ? Visibility.Visible : Visibility.Collapsed;
+        WeatherDetailsScroll.Visibility = _weatherView == 2 ? Visibility.Visible : Visibility.Collapsed;
+
+        var tabs = new[] { WeatherHourlyTab, WeatherFiveDayTab, WeatherDetailsTab };
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            bool selected = i == _weatherView;
+            tabs[i].Background = selected ? (Brush)Resources["Accent"] : Br("#1A1B22");
+            tabs[i].Foreground = selected ? Brushes.Black : Br("#E6E7EE");
+        }
+    }
+
+    static string WeatherName(int c) => c switch
+    {
+        0 => "Clear",
+        1 or 2 or 3 => "Partly cloudy",
+        45 or 48 => "Fog",
+        >= 51 and <= 57 => "Drizzle",
+        >= 61 and <= 67 => "Rain",
+        >= 71 and <= 77 => "Snow",
+        >= 80 and <= 82 => "Showers",
+        >= 95 => "Thunderstorm",
+        _ => "Unknown"
+    };
+
+    static string WeatherGlyph(int code, bool isDay = true) => code switch
+    {
+        0 => isDay ? "☀" : "☾",
+        1 or 2 => isDay ? "🌤" : "☁",
+        3 => "☁",
+        45 or 48 => "🌫",
+        >= 51 and <= 57 => "🌦",
+        >= 61 and <= 67 => "🌧",
+        >= 71 and <= 77 => "❄",
+        >= 80 and <= 82 => "🌧",
+        >= 95 => "⛈",
+        _ => "☁"
+    };
+
+    string FormatTemperature(double celsius)
+    {
+        double value = _st.WeatherFahrenheit ? celsius * 9 / 5 + 32 : celsius;
+        return $"{Math.Round(value):0}°";
+    }
+
+    static DateTime ParseWeatherTime(JsonElement value) =>
+        DateTime.Parse(value.GetString() ?? "", CultureInfo.InvariantCulture);
+
+    async Task LoadWeather()
+    {
+        int requestId = ++_weatherRequestId;
+        _weatherLoading = true;
+        var city = _st.City.Trim();
+        if (string.IsNullOrWhiteSpace(city))
+        {
+            _weatherLoading = false;
+            _weatherLoaded = false;
+            _weatherSnapshot = null;
+            WeatherCityName.Text = "Choose a city";
+            WeatherCurrentIcon.Text = "☀";
+            WeatherCurrentTemp.Text = "--°";
+            WeatherConditionText.Text = "Choose a city to see the forecast";
+            WeatherRangeText.Text = "H --° · L --°";
+            WeatherUpdatedText.Text = "Weather data by Open-Meteo";
+            HomeWeatherIcon.Text = "☁";
+            HomeWeatherCity.Text = "Choose a city";
+            HomeWeatherCondition.Text = "Set a city to see live weather";
+            HomeWeatherTemp.Text = "--°";
+            HomeWeatherRange.Text = "H --° · L --°";
+            HourlyWeatherPanel.Children.Clear();
+            FiveDayWeatherPanel.Children.Clear();
+            return;
+        }
+
+        WeatherCityName.Text = city;
+        WeatherUpdatedText.Text = "Updating live forecast...";
+        HomeWeatherCity.Text = city;
+        HomeWeatherCondition.Text = "Updating forecast...";
+        if (_weatherSnapshot == null)
+        {
+            HomeWeatherIcon.Text = "☁";
+            HomeWeatherTemp.Text = "--°";
+            HomeWeatherRange.Text = "Loading forecast...";
+        }
+        try
+        {
+            var g = await Http.GetStringAsync("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + Uri.EscapeDataString(city));
+            using var gd = JsonDocument.Parse(g);
+            if (requestId != _weatherRequestId) return;
+            if (!gd.RootElement.TryGetProperty("results", out var rs) || rs.GetArrayLength() == 0)
+            {
+                _weatherLoaded = false;
+                _weatherSnapshot = null;
+                WeatherConditionText.Text = "City not found";
+                WeatherCurrentTemp.Text = "--°";
+                WeatherUpdatedText.Text = "Try another city name";
+                HomeWeatherIcon.Text = "☁";
+                HomeWeatherCondition.Text = "City not found";
+                HomeWeatherTemp.Text = "--°";
+                HomeWeatherRange.Text = "Check the city in Weather";
+                HourlyWeatherPanel.Children.Clear();
+                FiveDayWeatherPanel.Children.Clear();
+                return;
+            }
+
+            var r = rs[0];
+            double lat = r.GetProperty("latitude").GetDouble(), lon = r.GetProperty("longitude").GetDouble();
+            string name = r.GetProperty("name").GetString() ?? city;
+            var url = FormattableString.Invariant(
+                $"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset&forecast_days=5&timezone=auto");
+            var w = await Http.GetStringAsync(url);
+            using var wd = JsonDocument.Parse(w);
+            if (requestId != _weatherRequestId) return;
+            var cur = wd.RootElement.GetProperty("current");
+            var hourly = wd.RootElement.GetProperty("hourly");
+            var daily = wd.RootElement.GetProperty("daily");
+
+            var hourlyTimes = hourly.GetProperty("time").EnumerateArray().Select(ParseWeatherTime).ToArray();
+            var hourlyTemps = hourly.GetProperty("temperature_2m").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            var hourlyCodes = hourly.GetProperty("weather_code").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+            int hourCount = Math.Min(hourlyTimes.Length, Math.Min(hourlyTemps.Length, hourlyCodes.Length));
+            var hours = Enumerable.Range(0, hourCount)
+                .Select(i => new WeatherHour(hourlyTimes[i], hourlyTemps[i], hourlyCodes[i])).ToArray();
+
+            var dailyTimes = daily.GetProperty("time").EnumerateArray().Select(ParseWeatherTime).ToArray();
+            var dailyLows = daily.GetProperty("temperature_2m_min").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            var dailyHighs = daily.GetProperty("temperature_2m_max").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            var dailyCodes = daily.GetProperty("weather_code").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+            var sunrises = daily.GetProperty("sunrise").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+            var sunsets = daily.GetProperty("sunset").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+            int dayCount = new[] { dailyTimes.Length, dailyLows.Length, dailyHighs.Length, dailyCodes.Length, sunrises.Length, sunsets.Length }.Min();
+            var days = Enumerable.Range(0, dayCount)
+                .Select(i => new WeatherDay(dailyTimes[i], dailyLows[i], dailyHighs[i], dailyCodes[i], sunrises[i], sunsets[i]))
+                .ToArray();
+
+            int currentCode = cur.GetProperty("weather_code").GetInt32();
+            _weatherSnapshot = new WeatherSnapshot(
+                name,
+                cur.GetProperty("temperature_2m").GetDouble(),
+                cur.GetProperty("apparent_temperature").GetDouble(),
+                cur.GetProperty("relative_humidity_2m").GetDouble(),
+                cur.GetProperty("wind_speed_10m").GetDouble(),
+                currentCode,
+                cur.GetProperty("is_day").GetInt32() == 1,
+                daily.GetProperty("temperature_2m_max")[0].GetDouble(),
+                daily.GetProperty("temperature_2m_min")[0].GetDouble(),
+                ParseWeatherTime(cur.GetProperty("time")),
+                hours,
+                days);
+            WeatherCityName.Text = name;
+            _weatherLoaded = true;
+            RenderWeather();
+        }
+        catch
+        {
+            if (requestId != _weatherRequestId) return;
+            _weatherLoaded = false;
+            _weatherSnapshot = null;
+            WeatherConditionText.Text = "Could not load weather";
+            WeatherCurrentTemp.Text = "--°";
+            WeatherRangeText.Text = "Check your internet connection";
+            WeatherUpdatedText.Text = "Weather data by Open-Meteo";
+            HomeWeatherIcon.Text = "☁";
+            HomeWeatherCondition.Text = "Weather unavailable";
+            HomeWeatherTemp.Text = "--°";
+            HomeWeatherRange.Text = "Check your internet connection";
+            HourlyWeatherPanel.Children.Clear();
+            FiveDayWeatherPanel.Children.Clear();
+        }
+        finally
+        {
+            if (requestId == _weatherRequestId) _weatherLoading = false;
+        }
+    }
+
+    void RenderWeather()
+    {
+        if (_weatherSnapshot is not { } weather) return;
+
+        WeatherCurrentIcon.Text = WeatherGlyph(weather.Code, weather.IsDay);
+        WeatherCurrentTemp.Text = FormatTemperature(weather.TemperatureC);
+        WeatherConditionText.Text = WeatherName(weather.Code);
+        WeatherRangeText.Text = $"H {FormatTemperature(weather.TodayHighC)} · L {FormatTemperature(weather.TodayLowC)}";
+        WeatherUpdatedText.Text = $"Updated {weather.Updated:HH:mm}\nWeather data by Open-Meteo";
+        HomeWeatherIcon.Text = WeatherGlyph(weather.Code, weather.IsDay);
+        HomeWeatherCity.Text = weather.City;
+        HomeWeatherCondition.Text = WeatherName(weather.Code);
+        HomeWeatherTemp.Text = FormatTemperature(weather.TemperatureC);
+        HomeWeatherRange.Text = $"H {FormatTemperature(weather.TodayHighC)} · L {FormatTemperature(weather.TodayLowC)}";
+        WeatherDetailsText.Text =
+            $"Feels like {FormatTemperature(weather.FeelsLikeC)}  ·  Humidity {weather.Humidity:0}%\n" +
+            $"Wind {weather.WindKmh:0.#} km/h\n" +
+            $"Sunrise {weather.Days.FirstOrDefault()?.Sunrise.Split('T').LastOrDefault()}  ·  " +
+            $"Sunset {weather.Days.FirstOrDefault()?.Sunset.Split('T').LastOrDefault()}";
+
+        HourlyWeatherPanel.Children.Clear();
+        int start = weather.Hours.ToList().FindIndex(h => h.Time >= weather.Updated);
+        if (start < 0) start = 0;
+        for (int i = start; i < Math.Min(weather.Hours.Count, start + 6); i++)
+        {
+            var hour = weather.Hours[i];
+            AddWeatherCard(HourlyWeatherPanel, i == start ? "Now" : hour.Time.ToString("HH:mm"),
+                WeatherGlyph(hour.Code), FormatTemperature(hour.TemperatureC));
+        }
+
+        FiveDayWeatherPanel.Children.Clear();
+        for (int i = 0; i < Math.Min(weather.Days.Count, 5); i++)
+        {
+            var day = weather.Days[i];
+            AddWeatherCard(FiveDayWeatherPanel, i == 0 ? "Today" : day.Date.ToString("ddd"),
+                WeatherGlyph(day.Code), FormatTemperature(day.HighC), FormatTemperature(day.LowC));
+        }
+    }
+
+    static void AddWeatherCard(Panel panel, string label, string icon, string primary, string? secondary = null)
+    {
+        var card = new StackPanel
+        {
+            Width = secondary == null ? 48 : 56,
+            Margin = new Thickness(2, 0, 2, 0),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        card.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 11,
+            Foreground = Br("#A3A5B1"),
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        card.Children.Add(new TextBlock
+        {
+            Text = icon,
+            FontSize = 20,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 5, 0, 3)
+        });
+        card.Children.Add(new TextBlock
+        {
+            Text = primary,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        if (secondary != null)
+            card.Children.Add(new TextBlock
+            {
+                Text = secondary,
+                FontSize = 11,
+                Foreground = Br("#8C8E9A"),
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+        panel.Children.Add(card);
+    }
+
+    static readonly (string Name, string Id)[] Zones =
+    {
+        ("New York", "Eastern Standard Time"), ("London", "GMT Standard Time"), ("Dubai", "Arabian Standard Time"),
+        ("India", "India Standard Time"), ("Singapore", "Singapore Standard Time"), ("Tokyo", "Tokyo Standard Time")
+    };
+
+    void UpdateWorld()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"{"Local",-11}{DateTime.Now:HH:mm}");
+        foreach (var (n, id) in Zones)
+        {
+            try
+            {
+                var tz = TimeZoneInfo.FindSystemTimeZoneById(id);
+                sb.AppendLine($"{n,-11}{TimeZoneInfo.ConvertTime(DateTime.Now, tz):HH:mm}");
+            }
+            catch { }
+        }
+        WorldText.Text = sb.ToString();
+    }
+
+    void InitializeWorldClockChoices()
+    {
+        ClockCityCombo.ItemsSource = Zones.Select(zone => zone.Name).ToArray();
+        ClockCityCombo.SelectedIndex = 0;
+        if (_st.WorldClockIds.Count == 0)
+        {
+            _st.WorldClockIds.Add("Eastern Standard Time");
+            _st.WorldClockIds.Add("GMT Standard Time");
+        }
+    }
+
+    void BuildWorldClockRows()
+    {
+        WorldClockList.Children.Clear();
+        _worldClockLabels.Clear();
+        foreach (string id in _st.WorldClockIds.Distinct(StringComparer.OrdinalIgnoreCase).Take(6))
+        {
+            var zone = Zones.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(zone.Id)) continue;
+
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var description = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            description.Children.Add(new TextBlock
+            {
+                Text = zone.Name,
+                FontSize = 16,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White
+            });
+            var offsetText = new TextBlock { FontSize = 12, Foreground = Br("#8C8E9A"), Margin = new Thickness(0, 1, 0, 0) };
+            description.Children.Add(offsetText);
+            row.Children.Add(description);
+
+            var timeText = new TextBlock
+            {
+                FontSize = 21,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 6, 0)
+            };
+            Grid.SetColumn(timeText, 1);
+            row.Children.Add(timeText);
+
+            var removeButton = new Button
+            {
+                Content = "×",
+                Tag = id,
+                Style = (Style)FindResource("Pill"),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(2, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Remove city"
+            };
+            removeButton.Click += ClockRemoveCity_Click;
+            Grid.SetColumn(removeButton, 2);
+            row.Children.Add(removeButton);
+
+            var card = new Border
+            {
+                Background = Br("#111216"),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 7, 8, 7),
+                Child = row
+            };
+            WorldClockList.Children.Add(card);
+            _worldClockLabels[id] = (timeText, offsetText);
+        }
+
+        if (_worldClockLabels.Count == 0)
+            WorldClockList.Children.Add(new TextBlock
+            {
+                Text = "Add a city to see its local time.",
+                FontSize = 13,
+                Foreground = Br("#8C8E9A"),
+                Margin = new Thickness(2, 8, 0, 0)
+            });
+        UpdateWorldClockPage();
+    }
+
+    void UpdateWorldClockPage()
+    {
+        DateTimeOffset now = DateTimeOffset.Now;
+        ClockLocalTimeText.Text = now.ToLocalTime().ToString("HH:mm");
+        ClockLocalDateText.Text = now.ToLocalTime().ToString("dddd, d MMMM yyyy");
+        var localZone = TimeZoneInfo.Local;
+        ClockLocalZoneText.Text = $"{localZone.StandardName}  ·  UTC{FormatUtcOffset(localZone.GetUtcOffset(now))}";
+
+        foreach (var (id, labels) in _worldClockLabels)
+        {
+            try
+            {
+                var zone = TimeZoneInfo.FindSystemTimeZoneById(id);
+                var local = TimeZoneInfo.ConvertTime(now, zone);
+                labels.Time.Text = local.ToString("HH:mm");
+                labels.Offset.Text = $"{zone.StandardName}  ·  UTC{FormatUtcOffset(zone.GetUtcOffset(now))}";
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                labels.Time.Text = "--:--";
+                labels.Offset.Text = "Time zone unavailable";
+            }
+            catch (InvalidTimeZoneException)
+            {
+                labels.Time.Text = "--:--";
+                labels.Offset.Text = "Time zone unavailable";
+            }
+        }
+    }
+
+    static string FormatUtcOffset(TimeSpan offset) =>
+        $"{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}";
+
+    void ClockAddCity_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClockCityCombo.SelectedItem is not string city) return;
+        var zone = Zones.FirstOrDefault(item => item.Name.Equals(city, StringComparison.Ordinal));
+        if (string.IsNullOrEmpty(zone.Id)) return;
+        if (_st.WorldClockIds.Contains(zone.Id, StringComparer.OrdinalIgnoreCase))
+        {
+            ShowBanner(city, 3, "Already on your world clock", "🕒");
+            return;
+        }
+        if (_st.WorldClockIds.Count >= 6)
+        {
+            ShowBanner("World clock", 3, "Up to six cities can be shown", "🕒");
+            return;
+        }
+
+        _st.WorldClockIds.Add(zone.Id);
+        _st.Save();
+        BuildWorldClockRows();
+    }
+
+    void ClockRemoveCity_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        _st.WorldClockIds.RemoveAll(existing => existing.Equals(id, StringComparison.OrdinalIgnoreCase));
+        _st.Save();
+        BuildWorldClockRows();
+    }
+
+    async void BtRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        BtText.Text = "Reading...";
+        var o = await Ps("Get-PnpDevice -Class Bluetooth -PresentOnly | ForEach-Object { $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue; if ($p -and $p.Data) { $_.FriendlyName + '|' + $p.Data } }");
+        var lines = o.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                     .Select(l => l.Split('|')).Where(a => a.Length == 2).Select(a => $"{a[0]}: {a[1]}%").ToList();
+        BtText.Text = lines.Count > 0 ? string.Join("\n", lines) : "No device reports battery level";
+    }
+}
