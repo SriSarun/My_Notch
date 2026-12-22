@@ -16,10 +16,7 @@ public partial class MainWindow
     bool _extrasStarted, _wifiBusy;
     int _sysTick;
 
-    string _outputName = "Output";
     string _defaultOutputId = "";
-    List<(string Name, string Id)> _outputs = new();
-
     Windows.UI.Notifications.Management.UserNotificationListener? _listener;
     readonly HashSet<uint> _seenToasts = new();
     bool _notifReady;
@@ -35,7 +32,7 @@ public partial class MainWindow
         StartBluetoothWatcher();
         _ = LoadHolidays();
         _ = RefreshBatteryHealth();
-        _ = RefreshAudioDevice();
+        RefreshAudioDevice();
         _ = RefreshWifi();
         UpdateStorageUsage();
     }
@@ -167,8 +164,8 @@ public partial class MainWindow
         WifiDetail.Text = _wifiInfo;
         NetDownText.Text = FormatRate(_downBps);
         NetUpText.Text = FormatRate(_upBps);
-        Spark(DownLine, _hDown, Math.Max(10240, _hDown.DefaultIfEmpty(0.0).Max()), 50, 18);
-        Spark(UpLine, _hUp, Math.Max(10240, _hUp.DefaultIfEmpty(0.0).Max()), 50, 18);
+        Spark(DownLine, _hDown, Math.Max(10240, _hDown.DefaultIfEmpty(0.0).Max()), 38, 14);
+        Spark(UpLine, _hUp, Math.Max(10240, _hUp.DefaultIfEmpty(0.0).Max()), 38, 14);
 
         SysCpuPct.Text = $"{_cpuNow:F0}%";
         SysRamPct.Text = $"{_ramNow:F0}%";
@@ -298,7 +295,7 @@ public partial class MainWindow
     // =====================================================
     static string Shorten(string s, int n) => s.Length <= n ? s : s[..(n - 1)] + "...";
 
-    async Task RefreshAudioDevice()
+    void RefreshAudioDevice()
     {
         try
         {
@@ -306,34 +303,8 @@ public partial class MainWindow
             _defaultOutputId = Windows.Media.Devices.MediaDevice.GetDefaultAudioRenderId(Windows.Media.Devices.AudioDeviceRole.Default);
             if (!string.Equals(previousOutputId, _defaultOutputId, StringComparison.Ordinal))
                 Audio.RefreshEndpoint();
-            var devs = await Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(Windows.Devices.Enumeration.DeviceClass.AudioRender);
-            _outputs = devs.Where(d => d.IsEnabled).Select(d => (d.Name, d.Id)).ToList();
-            var cur = _outputs.FirstOrDefault(x => x.Id == _defaultOutputId);
-            _outputName = string.IsNullOrEmpty(cur.Name) ? "Output" : cur.Name;
-            OutputBtn.Content = Shorten(_outputName, 30) + "  ▾";
         }
         catch { }
-    }
-
-    async void SwitchOutput_Click(object sender, RoutedEventArgs e)
-    {
-        await RefreshAudioDevice();
-        if (_outputs.Count < 2) { ShowBanner("Sound output", 4, "Only one device found", "🔊"); return; }
-        int i = _outputs.FindIndex(x => x.Id == _defaultOutputId);
-        var next = _outputs[(i + 1) % _outputs.Count];
-        var m = Regex.Match(next.Id, @"\{0\.0\.[01]\.00000000\}\.\{[0-9a-fA-F\-]+\}");
-        if (!m.Success) { ShowBanner("Cannot switch to this device", 4, "", "🔊"); return; }
-        try
-        {
-            var pc = (IPolicyConfig)new PolicyConfigClient();
-            for (int role = 0; role < 3; role++) pc.SetDefaultEndpoint(m.Value, role);
-        }
-        catch (Exception ex) { ShowBanner("Switch failed", 5, ex.Message, "🔊"); return; }
-        await Task.Delay(300);
-        await RefreshAudioDevice();
-        Audio.RefreshEndpoint();
-        PollVolume();
-        ShowBanner(Shorten(next.Name, 26), 4, "Selected", "🔊");
     }
 
     void SoundSettings_Click(object sender, RoutedEventArgs e)

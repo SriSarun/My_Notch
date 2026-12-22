@@ -8,7 +8,7 @@ public partial class MainWindow : Window
     bool _open, _pinned, _busy, _saver, _suppress, _playing;
     bool _notchGeometryUpdateQueued;
     bool _positionGestureActive, _positionGestureMoved, _positionGestureStartedOpen, _openedByHover;
-    int _cur, _tick;
+    int _cur, _tick, _barColorTick;
     double _lastW = 180;
     double _positionGestureStartLeft, _positionGestureStartTop;
     Point _positionGestureStartScreen;
@@ -33,6 +33,11 @@ public partial class MainWindow : Window
         "#FF6B6B", "#FF9257", "#B8E986", "#45C6A7", "#788BFF", "#D9D9E3"
     };
     static readonly string[] EyeColors = { "#FFFFFF", "#FFB347", "#3C9C7D", "#FFFFFF" };
+    static readonly Color[] MusicColors =
+    {
+        Color.FromRgb(255, 45, 117), Color.FromRgb(149, 76, 233), Color.FromRgb(0, 201, 255),
+        Color.FromRgb(0, 232, 148), Color.FromRgb(255, 207, 64), Color.FromRgb(255, 112, 67)
+    };
     static readonly double[] Scales = { 0.8, 0.9, 1.0 };
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string AppName = "MyNotch";
@@ -572,6 +577,19 @@ public partial class MainWindow : Window
         if (!_open || _cur != 8) return;
         MusicVisualizer.Visibility = _playing ? Visibility.Visible : Visibility.Collapsed;
         foreach (var b in _bars) b.Height = _playing && !_saver ? 4 + _rnd.Next(0, 36) : 4;
+        if (_playing && !_saver && ++_barColorTick >= 8)
+        {
+            _barColorTick = 0;
+            foreach (var bar in _bars)
+            {
+                int colorIndex = _rnd.Next(MusicColors.Length);
+                if (bar.Fill is SolidColorBrush current && current.Color == MusicColors[colorIndex])
+                    colorIndex = (colorIndex + 1) % MusicColors.Length;
+                bar.Fill = new SolidColorBrush(MusicColors[colorIndex]);
+            }
+        }
+        else if (!_playing || _saver)
+            _barColorTick = 0;
     }
 
     // ---------- Clock, battery, system ----------
