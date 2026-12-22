@@ -569,6 +569,7 @@ public partial class MainWindow : Window
     void UpdateBars()
     {
         if (!_open || _cur != 8) return;
+        MusicVisualizer.Visibility = _playing ? Visibility.Visible : Visibility.Collapsed;
         foreach (var b in _bars) b.Height = _playing && !_saver ? 4 + _rnd.Next(0, 36) : 4;
     }
 
@@ -725,9 +726,9 @@ public partial class MainWindow : Window
         double height = Notch.ActualHeight;
         if (width <= 0 || height <= 0) return;
 
-        double earWidth = Math.Min(16, width * 0.08);
+        double earWidth = Math.Min(_open ? 16 : 10, width * 0.08);
         double bottomRadius = Math.Min(22, Math.Min(height * 0.48, Math.Max(0, (width - 2 * earWidth) / 2)));
-        double earHeight = Math.Min(Math.Min(height, 16), Math.Max(0, height - bottomRadius));
+        double earHeight = Math.Min(Math.Min(height, 12), Math.Max(0, height - bottomRadius));
         PathGeometry geometry = BuildNotchGeometry(width, height, earWidth, earHeight, bottomRadius);
         NotchContent.Clip = geometry;
         EdgeLightBorder.Clip = geometry;

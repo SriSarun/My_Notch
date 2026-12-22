@@ -47,3 +47,7 @@ C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\MyNotch.pdb
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\Microsoft.Windows.SDK.NET.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\AuditBuild\WinRT.Runtime.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\MyNotch.exe
+C:\Users\Sri Sarun\AppData\Local\Temp\MyNotch-build-verify-20261222\MyNotch.deps.json
+C:\Users\Sri Sarun\AppData\Local\Temp\MyNotch-build-verify-20261222\MyNotch.runtimeconfig.json
+C:\Users\Sri Sarun\AppData\Local\Temp\MyNotch-build-verify-20261222\MyNotch.dll
+C:\Users\Sri Sarun\AppData\Local\Temp\MyNotch-build-verify-20261222\MyNotch.pdb

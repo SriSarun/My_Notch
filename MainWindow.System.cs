@@ -72,10 +72,13 @@ public partial class MainWindow
         var pts = new PointCollection();
         if (arr.Length >= 2 && max > 0)
         {
+            double inset = Math.Max(1.5, line.StrokeThickness);
+            double plotWidth = Math.Max(0, w - inset * 2);
+            double plotHeight = Math.Max(0, h - inset * 2);
             for (int i = 0; i < arr.Length; i++)
             {
-                double x = w - (arr.Length - 1 - i) * w / (Hist - 1);
-                double y = h - Math.Clamp(arr[i] / max, 0, 1) * h;
+                double x = inset + plotWidth - (arr.Length - 1 - i) * plotWidth / (Hist - 1);
+                double y = inset + plotHeight - Math.Clamp(arr[i] / max, 0, 1) * plotHeight;
                 pts.Add(new Point(x, y));
             }
         }
@@ -249,7 +252,7 @@ public partial class MainWindow
             _outputs = devs.Where(d => d.IsEnabled).Select(d => (d.Name, d.Id)).ToList();
             var cur = _outputs.FirstOrDefault(x => x.Id == _defaultOutputId);
             _outputName = string.IsNullOrEmpty(cur.Name) ? "Output" : cur.Name;
-            OutputBtn.Content = Shorten(_outputName, 24) + "  ▾";
+            OutputBtn.Content = Shorten(_outputName, 30) + "  ▾";
         }
         catch { }
     }
