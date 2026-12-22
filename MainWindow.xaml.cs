@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     double _positionGestureStartLeft, _positionGestureStartTop;
     Point _positionGestureStartScreen;
     bool _cursorInitialized;
+    bool _appliedInvisible;
     POINT _lastCursor, _idleLookTarget;
     DateTime _lastCursorMovementUtc, _nextIdleLookUtc;
     string _statusKey = "";
@@ -21,6 +22,7 @@ public partial class MainWindow : Window
     Grid[] _tabs = Array.Empty<Grid>();
     Button?[] _tabBtns = Array.Empty<Button?>();
     DispatcherTimer _fast = null!;
+    DispatcherTimer? _slow;
     ulong _pi, _pk, _pu;
     string? _bannerIcon, _bannerTitle, _bannerSub;
     DateTime _bannerUntil;
@@ -97,9 +99,9 @@ public partial class MainWindow : Window
         _fast.Start();
         UpdateClock();
 
-        var slow = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        slow.Tick += async (_, _) => await SlowTick();
-        slow.Start();
+        _slow = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _slow.Tick += async (_, _) => await SlowTick();
+        _slow.Start();
 
         RegisterHotkey();
         StartExtras();
@@ -148,7 +150,8 @@ public partial class MainWindow : Window
         UpdateClock();
         UpdateSystem();
         await SystemTick();
-        if (!_holidaysLoaded) _ = EnsureHolidaysLoaded();
+        if (!_liveHolidaysLoaded && DateTime.UtcNow >= _nextHolidayRetryUtc)
+            _ = EnsureHolidaysLoaded();
         CheckFullscreen();
         TimerTick();
         CheckEvents();
@@ -331,14 +334,16 @@ public partial class MainWindow : Window
         ? TimeSpan.Zero
         : TimeSpan.FromMilliseconds(_st.AnimationSpeed == 1 ? 150 : 220);
 
+    double ExpandedNotchHeight => Pane.Height + Pane.Margin.Top + 6;
+
     void Expand(bool open)
     {
         _open = open;
         var dur = AnimationDuration;
         IEasingFunction ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-        _lastW = open ? 720 : CollapsedWidth;
-        double targetH = open ? 404 : (_st.NotchStyle == "Line" && _statusKey == "" ? Math.Min(8, CollapsedHeight) : CollapsedHeight);
+        _lastW = open ? 760 : CollapsedWidth;
+        double targetH = open ? ExpandedNotchHeight : (_st.NotchStyle == "Line" && _statusKey == "" ? Math.Min(8, CollapsedHeight) : CollapsedHeight);
 
         Notch.BeginAnimation(WidthProperty, new DoubleAnimation(_lastW, dur) { EasingFunction = ease });
         Notch.BeginAnimation(HeightProperty, new DoubleAnimation(targetH, dur) { EasingFunction = ease });
@@ -438,7 +443,7 @@ public partial class MainWindow : Window
         var window = new SettingsWindow(_st, settings =>
         {
             ApplySettings(settings);
-        }, ResetNotchPosition, Application.Current.Shutdown, StartNotifications);
+        }, ResetNotchPosition, ExitNotchApp, StartNotifications);
         window.Owner = this;
         window.ShowDialog();
     }
@@ -692,8 +697,8 @@ public partial class MainWindow : Window
     {
         double s = Math.Clamp(_st.NotchScale, 0.7, 1.3);
         Notch.RenderTransform = new ScaleTransform(s, s);
-        Width = Math.Max(760, 720 * s + 32);
-        Height = Math.Max(430, 404 * s + 20);
+        Width = Math.Max(800, 760 * s + 40);
+        Height = Math.Max(450, ExpandedNotchHeight * s + 20);
         ClampWindowPosition();
     }
 
@@ -720,9 +725,9 @@ public partial class MainWindow : Window
         double height = Notch.ActualHeight;
         if (width <= 0 || height <= 0) return;
 
-        double earWidth = Math.Min(24, width * 0.14);
-        double bottomRadius = Math.Min(18, Math.Min(height * 0.18, Math.Max(0, (width - 2 * earWidth) / 2)));
-        double earHeight = Math.Min(Math.Min(height, 22), Math.Max(0, height - bottomRadius));
+        double earWidth = Math.Min(16, width * 0.08);
+        double bottomRadius = Math.Min(22, Math.Min(height * 0.48, Math.Max(0, (width - 2 * earWidth) / 2)));
+        double earHeight = Math.Min(Math.Min(height, 16), Math.Max(0, height - bottomRadius));
         PathGeometry geometry = BuildNotchGeometry(width, height, earWidth, earHeight, bottomRadius);
         NotchContent.Clip = geometry;
         EdgeLightBorder.Clip = geometry;
@@ -775,11 +780,24 @@ public partial class MainWindow : Window
         return geometry;
     }
 
-    void ApplyInvisible()
+    bool ApplyInvisible()
     {
         var h = new WindowInteropHelper(this).Handle;
-        SetWindowDisplayAffinity(h, _st.Invisible ? 0x11u : 0u);
+        bool requested = _st.Invisible;
+        if (!SetWindowDisplayAffinity(h, requested ? 0x11u : 0u))
+        {
+            int error = Marshal.GetLastWin32Error();
+            _st.Invisible = _appliedInvisible;
+            _st.Save();
+            InvisBtn.Content = "Screen share hide: " + (_st.Invisible ? "On" : "Off");
+            Trace.TraceError($"SetWindowDisplayAffinity failed with Win32 error {error}; reverted to {_st.Invisible}.");
+            ShowBanner("Screen-share hiding failed", 6, $"Windows error {error}; setting reverted", "🛡");
+            return false;
+        }
+
+        _appliedInvisible = requested;
         InvisBtn.Content = "Screen share hide: " + (_st.Invisible ? "On" : "Off");
+        return true;
     }
 
     void ApplyEdgeLight()
@@ -903,10 +921,6 @@ public partial class MainWindow : Window
 
     void Exit_Click(object sender, RoutedEventArgs e)
     {
-        _st.Save();
-        var handle = new WindowInteropHelper(this).Handle;
-        UnregisterHotKey(handle, 1);
-        UnregisterHotKey(handle, 2);
-        Application.Current.Shutdown();
+        ExitNotchApp();
     }
 }

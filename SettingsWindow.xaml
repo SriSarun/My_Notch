@@ -1,7 +1,7 @@
 <Window x:Class="MyNotch.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MyNotch Settings" Width="1060" Height="800" FontFamily="Times New Roman"
+        Title="MyNotch Settings" Width="1060" Height="800" FontFamily="Segoe UI"
         MinWidth="900" MinHeight="640"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize" Topmost="True"
         Background="#0A0A0B" Foreground="#F2F2F3" PreviewKeyDown="SettingsWindow_PreviewKeyDown">
@@ -368,7 +368,7 @@
                                     <TextBlock Text="Notch accent colour" FontSize="15" FontWeight="SemiBold"/>
                                     <TextBlock Text="Choose the colour used by the notch and its edge light." Foreground="#A0A0A5" Margin="0,4,0,12"/>
                                     <WrapPanel>
-                                        <RadioButton x:Name="ColorBlue" GroupName="Theme" Tag="0" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#7C9CFF"/></RadioButton>
+                                        <RadioButton x:Name="ColorWhite" GroupName="Theme" Tag="0" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#FFFFFF"/></RadioButton>
                                         <RadioButton x:Name="ColorGreen" GroupName="Theme" Tag="1" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#5AD18F"/></RadioButton>
                                         <RadioButton x:Name="ColorAmber" GroupName="Theme" Tag="2" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#F0B35A"/></RadioButton>
                                         <RadioButton x:Name="ColorPink" GroupName="Theme" Tag="3" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#FF7C9C"/></RadioButton>
@@ -379,7 +379,7 @@
                                         <RadioButton x:Name="ColorLime" GroupName="Theme" Tag="8" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#B8E986"/></RadioButton>
                                         <RadioButton x:Name="ColorTeal" GroupName="Theme" Tag="9" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#45C6A7"/></RadioButton>
                                         <RadioButton x:Name="ColorIndigo" GroupName="Theme" Tag="10" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#788BFF"/></RadioButton>
-                                        <RadioButton x:Name="ColorWhite" GroupName="Theme" Tag="11" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#D9D9E3"/></RadioButton>
+                                        <RadioButton x:Name="ColorSoftWhite" GroupName="Theme" Tag="11" Style="{StaticResource PaletteChoice}" Checked="OptionCard_Checked"><Ellipse Width="20" Height="20" Fill="#D9D9E3"/></RadioButton>
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
@@ -410,8 +410,8 @@
                             <ComboBox x:Name="EdgeLightStyleCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Comet"/><ComboBoxItem Content="Twin comets"/><ComboBoxItem Content="Breathe"/></ComboBox>
                             <ComboBox x:Name="EyeCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed"><ComboBoxItem Content="Vayli"/><ComboBoxItem Content="Honey"/><ComboBoxItem Content="Jade"/><ComboBoxItem Content="Bubble"/></ComboBox>
                             <ComboBox x:Name="ThemeCombo" Visibility="Collapsed" Height="0" SelectionChanged="Setting_Changed">
-                                <ComboBoxItem Content="Blue"/><ComboBoxItem Content="Green"/><ComboBoxItem Content="Amber"/><ComboBoxItem Content="Pink"/><ComboBoxItem Content="Purple"/><ComboBoxItem Content="Cyan"/>
-                                <ComboBoxItem Content="Red"/><ComboBoxItem Content="Orange"/><ComboBoxItem Content="Lime"/><ComboBoxItem Content="Teal"/><ComboBoxItem Content="Indigo"/><ComboBoxItem Content="White"/>
+                                <ComboBoxItem Content="White"/><ComboBoxItem Content="Green"/><ComboBoxItem Content="Amber"/><ComboBoxItem Content="Pink"/><ComboBoxItem Content="Purple"/><ComboBoxItem Content="Cyan"/>
+                                <ComboBoxItem Content="Red"/><ComboBoxItem Content="Orange"/><ComboBoxItem Content="Lime"/><ComboBoxItem Content="Teal"/><ComboBoxItem Content="Indigo"/><ComboBoxItem Content="Soft White"/>
                             </ComboBox>
                         </StackPanel>
                     </Grid>

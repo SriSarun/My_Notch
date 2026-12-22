@@ -1,5 +1,7 @@
 namespace MyNotch;
 
+using System.Diagnostics;
+
 public class LaunchItem
 {
     public string Name { get; set; } = "";
@@ -59,25 +61,75 @@ public class Settings
     {
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
-                settings.HolidayAlertCount = Math.Clamp(settings.HolidayAlertCount, 0, 3);
-                settings.HolidayAlertSlotsMinutes ??= new List<int>();
-                return settings;
-            }
+            var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath))
+                ?? throw new JsonException("The settings document contains no settings object.");
+            settings.HolidayAlertCount = Math.Clamp(settings.HolidayAlertCount, 0, 3);
+            settings.HolidayAlertSlotsMinutes ??= new List<int>();
+            return settings;
         }
-        catch { }
+        catch (FileNotFoundException)
+        {
+            return new Settings();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return new Settings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            LogPersistenceError("load", ex);
+        }
         return new Settings();
     }
 
     public void Save()
     {
+        string? temporaryPath = null;
         try
         {
             Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this));
+            temporaryPath = Path.Combine(Dir, $"settings.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(this));
+            if (File.Exists(FilePath))
+                File.Replace(temporaryPath, FilePath, null);
+            else
+                File.Move(temporaryPath, FilePath);
+            temporaryPath = null;
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            LogPersistenceError("save", ex);
+        }
+        finally
+        {
+            if (temporaryPath != null)
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LogPersistenceError("temporary-file cleanup", ex);
+                }
+            }
+        }
+    }
+
+    static void LogPersistenceError(string operation, Exception exception)
+    {
+        string message = $"Settings {operation} failed: {exception}";
+        Trace.TraceError(message);
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            File.AppendAllText(
+                Path.Combine(Dir, "settings-errors.log"),
+                $"{DateTime.UtcNow:O} {message}{Environment.NewLine}");
+        }
+        catch (Exception logException) when (logException is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceError($"Could not write settings error log: {logException}");
+        }
     }
 }

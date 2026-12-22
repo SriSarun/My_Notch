@@ -24,8 +24,12 @@ public partial class MainWindow
 {
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     readonly List<HolidayItem> _holidays = new();
-    bool _holidaysLoaded;
+    bool _holidayFallbackLoaded;
+    bool _liveHolidaysLoaded;
     bool _holidaysLoading;
+    int _holidayFallbackYear;
+    int _holidayRetryCount;
+    DateTime _nextHolidayRetryUtc = DateTime.MinValue;
     string _notifiedHolidayKey = "";
 
     // =====================================================
@@ -33,41 +37,45 @@ public partial class MainWindow
     // =====================================================
     public void ExitNotchApp()
     {
-        try
+        _fast?.Stop();
+        _slow?.Stop();
+        _briTimer?.Stop();
+        StopBluetoothWatcher();
+
+        if (_brightnessWorker is { } brightnessWorker)
         {
-            _fast?.Stop();
-            _briTimer?.Stop();
-            if (_brightnessWorker is { } brightnessWorker)
+            try
             {
                 if (!brightnessWorker.HasExited)
                 {
                     brightnessWorker.StandardInput.Close();
                     if (!brightnessWorker.WaitForExit(500)) brightnessWorker.Kill();
                 }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+                Trace.TraceError($"Could not stop the brightness worker cleanly: {ex}");
+            }
+            finally
+            {
                 brightnessWorker.Dispose();
                 _brightnessWorker = null;
             }
-            _st.Save();
-
-            var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd != IntPtr.Zero)
-                UnregisterHotKey(hwnd, 1);
-
-            foreach (Window w in Application.Current.Windows)
-            {
-                if (!ReferenceEquals(w, this))
-                {
-                    try { w.Close(); } catch { }
-                }
-            }
-
-            try { Notch.Visibility = Visibility.Collapsed; } catch { }
-            try { Notch.Visibility = Visibility.Collapsed; } catch { }
-            Visibility = Visibility.Collapsed;
-            Hide();
         }
-        catch { }
 
+        _st.Save();
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            UnregisterHotKey(hwnd, 1);
+            UnregisterHotKey(hwnd, 2);
+            HwndSource.FromHwnd(hwnd)?.RemoveHook(WndProc);
+        }
+
+        Notch.Visibility = Visibility.Collapsed;
+        Visibility = Visibility.Collapsed;
         Application.Current.Shutdown();
     }
 
@@ -633,22 +641,38 @@ public partial class MainWindow
 
     async Task EnsureHolidaysLoaded()
     {
-        if (_holidaysLoaded || _holidaysLoading) return;
-        _holidaysLoading = true;
-
         int year = DateTime.Now.Year;
-        ApplyHolidayList(GetBuiltInHolidays(year));
+        if (_holidayFallbackYear != year)
+        {
+            _holidayFallbackYear = year;
+            _holidayFallbackLoaded = false;
+            _liveHolidaysLoaded = false;
+            _holidayRetryCount = 0;
+            _nextHolidayRetryUtc = DateTime.MinValue;
+        }
+
+        if (!_holidayFallbackLoaded)
+        {
+            ApplyHolidayList(GetBuiltInHolidays(year));
+            _holidayFallbackLoaded = true;
+        }
+
+        if (_liveHolidaysLoaded || _holidaysLoading || DateTime.UtcNow < _nextHolidayRetryUtc) return;
+        _holidaysLoading = true;
 
         try
         {
             var liveHolidays = new List<HolidayItem>();
+            bool allYearsHaveData = true;
             foreach (int holidayYear in new[] { year, year + 1 })
             {
                 string json = await Http.GetStringAsync(
                     $"https://date.nager.at/api/v3/PublicHolidays/{holidayYear}/LK");
                 using JsonDocument document = JsonDocument.Parse(json);
-                if (document.RootElement.ValueKind != JsonValueKind.Array) continue;
+                if (document.RootElement.ValueKind != JsonValueKind.Array)
+                    throw new JsonException($"Holiday response for {holidayYear} was not an array.");
 
+                int yearHolidayCount = liveHolidays.Count;
                 foreach (JsonElement holiday in document.RootElement.EnumerateArray())
                 {
                     if (!holiday.TryGetProperty("date", out JsonElement dateElement)) continue;
@@ -665,24 +689,49 @@ public partial class MainWindow
                     if (!string.IsNullOrWhiteSpace(name))
                         liveHolidays.Add(new HolidayItem(date.Date, name.Trim()));
                 }
+
+                if (liveHolidays.Count == yearHolidayCount)
+                    allYearsHaveData = false;
             }
 
             if (liveHolidays.Count > 0)
-                ApplyHolidayList(GetBuiltInHolidays(year).Concat(liveHolidays).ToList());
+                ApplyHolidayList(liveHolidays.Concat(GetBuiltInHolidays(year)).ToList());
+
+            if (allYearsHaveData)
+            {
+                _liveHolidaysLoaded = true;
+                _holidayRetryCount = 0;
+                _nextHolidayRetryUtc = DateTime.MinValue;
+            }
+            else
+            {
+                ScheduleHolidayRetry($"Holiday data is not yet available for both {year} and {year + 1}.");
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or
-                                    TaskCanceledException or InvalidOperationException)
+                                    TaskCanceledException or InvalidOperationException or IOException)
         {
+            ScheduleHolidayRetry("Live holiday loading failed.", ex);
             HolidayText.Text = _holidays.Count == 0 ? "Offline holiday calendar"
                 : string.Join("\n", _holidays.Take(4).Select(h => $"{h.Date:dd/MM/yyyy}   {h.Name}"));
         }
         finally
         {
             _holidaysLoading = false;
-            _holidaysLoaded = true;
             RefreshEvents();
             CheckHolidayAlert();
         }
+    }
+
+    void ScheduleHolidayRetry(string message, Exception? exception = null)
+    {
+        _holidayRetryCount = Math.Min(_holidayRetryCount + 1, 10);
+        int delayMinutes = Math.Min(360, 1 << (_holidayRetryCount - 1));
+        _nextHolidayRetryUtc = DateTime.UtcNow.AddMinutes(delayMinutes);
+        if (exception == null)
+            Trace.TraceWarning($"{message} Retrying in {delayMinutes} minutes.");
+        else
+            Trace.TraceWarning($"{message} Retrying in {delayMinutes} minutes. {exception}");
     }
 
     void ApplyHolidayList(IEnumerable<HolidayItem> holidays)
@@ -725,6 +774,7 @@ public partial class MainWindow
 
     static void AddSriLankaPoyaDays(List<HolidayItem> holidays, int year)
     {
+        // Future Poya dates use Colombo full-moon dates until the official holiday calendar is published.
         if (year == 2026)
         {
             holidays.AddRange(new[]
@@ -748,19 +798,55 @@ public partial class MainWindow
         {
             holidays.AddRange(new[]
             {
-                new HolidayItem(new DateTime(2027, 1, 3), "Duruthu Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 2, 1), "Navam Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 3, 2), "Medin Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 3, 31), "Bak Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 4, 29), "Vesak Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 5, 28), "Adhi Vesak / Poson Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 6, 26), "Esala Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 7, 25), "Esala Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 8, 24), "Nikini Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 9, 22), "Binara Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 10, 21), "Vap Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 11, 20), "Il Full Moon Poya Day"),
-                new HolidayItem(new DateTime(2027, 12, 18), "Unduvap Full Moon Poya Day")
+                new HolidayItem(new DateTime(2027, 1, 22), "Duruthu Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 2, 21), "Navam Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 3, 22), "Medin Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 4, 21), "Bak Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 5, 20), "Vesak Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 6, 19), "Poson Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 7, 18), "Esala Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 8, 17), "Nikini Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 9, 16), "Binara Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 10, 15), "Vap Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 11, 14), "Il Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2027, 12, 13), "Unduvap Full Moon Poya Day (estimated)")
+            });
+        }
+        else if (year == 2028)
+        {
+            holidays.AddRange(new[]
+            {
+                new HolidayItem(new DateTime(2028, 1, 12), "Duruthu Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 2, 10), "Navam Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 3, 11), "Medin Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 4, 9), "Bak Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 5, 9), "Vesak Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 6, 7), "Poson Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 7, 6), "Esala Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 8, 5), "Nikini Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 9, 4), "Binara Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 10, 3), "Vap Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 11, 2), "Il Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 12, 2), "Unduvap Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2028, 12, 31), "Additional Full Moon Poya Day (estimated)")
+            });
+        }
+        else if (year == 2029)
+        {
+            holidays.AddRange(new[]
+            {
+                new HolidayItem(new DateTime(2029, 1, 30), "Duruthu Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 2, 28), "Navam Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 3, 30), "Medin Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 4, 28), "Bak Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 5, 28), "Vesak Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 6, 26), "Poson Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 7, 25), "Esala Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 8, 24), "Nikini Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 9, 22), "Binara Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 10, 22), "Vap Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 11, 21), "Il Full Moon Poya Day (estimated)"),
+                new HolidayItem(new DateTime(2029, 12, 21), "Unduvap Full Moon Poya Day (estimated)")
             });
         }
     }
@@ -871,7 +957,7 @@ public partial class MainWindow
     {
         EnsureHolidayAlertSchedule();
         if (DateTime.UtcNow - _startupUtc < TimeSpan.FromMinutes(10)) return;
-        if (!_holidaysLoaded) return;
+        if (!_holidayFallbackLoaded && !_liveHolidaysLoaded) return;
         if (_st.HolidayAlertCount >= 3) return;
 
         var holiday = _holidays

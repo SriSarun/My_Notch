@@ -438,4 +438,20 @@ public partial class MainWindow
         catch { }
     }
 
+    void StopBluetoothWatcher()
+    {
+        var watcher = _btWatcher;
+        _btWatcher = null;
+        if (watcher == null) return;
+
+        try
+        {
+            watcher.Stop();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Trace.TraceWarning($"Could not stop the Bluetooth device watcher cleanly: {ex}");
+        }
+    }
+
 }

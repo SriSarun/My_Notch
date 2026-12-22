@@ -38,7 +38,7 @@ public partial class SettingsWindow : Window
         SetChoiceCards(new[] { StyleClassic, StyleRounded, StyleSoft }, NotchStyleCombo.SelectedIndex);
         SetChoiceCards(new[] { EdgeComet, EdgeTwin, EdgeBreathe }, EdgeLightStyleCombo.SelectedIndex);
         SetChoiceCards(new[] { EyeVayli, EyeHoney, EyeJade, EyeBubble }, EyeCombo.SelectedIndex);
-        SetChoiceCards(new[] { ColorBlue, ColorGreen, ColorAmber, ColorPink, ColorPurple, ColorCyan, ColorRed, ColorOrange, ColorLime, ColorTeal, ColorIndigo, ColorWhite }, ThemeCombo.SelectedIndex);
+        SetChoiceCards(new[] { ColorWhite, ColorGreen, ColorAmber, ColorPink, ColorPurple, ColorCyan, ColorRed, ColorOrange, ColorLime, ColorTeal, ColorIndigo, ColorSoftWhite }, ThemeCombo.SelectedIndex);
         _loading = false;
         ShowSettingsSection(1);
     }
@@ -116,6 +116,9 @@ public partial class SettingsWindow : Window
             _settings.Invisible = InvisibleCheck.IsChecked == true;
             _settings.EyesEnabled = EyesEnabledCheck.IsChecked == true;
             _applySettings(_settings);
+            _loading = true;
+            InvisibleCheck.IsChecked = _settings.Invisible;
+            _loading = false;
         }
         catch (Exception ex)
         {
