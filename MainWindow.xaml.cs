@@ -241,7 +241,10 @@ public partial class MainWindow : Window
 
         var source = e.OriginalSource as DependencyObject;
         if (IsDescendantOf(source, HeaderDragArea)) return;
-        if (_open && IsDescendantOf(source, Pane)) return;
+        // Let controls in the panel receive their own mouse input. Capturing the
+        // mouse here prevents ComboBoxes from opening their popup (and can also
+        // swallow clicks on other controls if the visual tree crosses a template).
+        if (IsDescendantOf(source, Pane) || IsInsideInteractiveControl(source)) return;
 
         BeginPositionGesture(e, fromHeader: false);
     }
@@ -340,6 +343,18 @@ public partial class MainWindow : Window
         while (element != null)
         {
             if (ReferenceEquals(element, ancestor)) return true;
+            element = element is Visual
+                ? VisualTreeHelper.GetParent(element)
+                : LogicalTreeHelper.GetParent(element);
+        }
+        return false;
+    }
+
+    static bool IsInsideInteractiveControl(DependencyObject? element)
+    {
+        while (element != null)
+        {
+            if (element is Control) return true;
             element = element is Visual
                 ? VisualTreeHelper.GetParent(element)
                 : LogicalTreeHelper.GetParent(element);
@@ -542,8 +557,7 @@ public partial class MainWindow : Window
         if (i == 9)
         {
             UpdateUnits();
-            if (_rates == null || DateTime.Now - _ratesUpdatedAt > TimeSpan.FromHours(6))
-                _ = LoadRates();
+            _ = LoadRates();
         }
         if (i == 10) { BuildWorldClockRows(); UpdateWorldClockPage(); }
     }

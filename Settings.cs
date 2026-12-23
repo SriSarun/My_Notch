@@ -17,6 +17,16 @@ public class EventItem
     public override string ToString() => $"{When:dd MMM HH:mm}  {Text}";
 }
 
+public sealed class UnitConversionRecent
+{
+    public string Category { get; set; } = "Currency";
+    public double Value { get; set; }
+    public string InputText { get; set; } = "";
+    public string From { get; set; } = "USD";
+    public string To { get; set; } = "INR";
+    public string Result { get; set; } = "";
+}
+
 public class Settings
 {
     public int Theme { get; set; } = 0;
@@ -53,6 +63,9 @@ public class Settings
     public List<LaunchItem> Launch { get; set; } = new();
     public List<EventItem> Events { get; set; } = new();
     public List<string> Pinned { get; set; } = new();
+    public Dictionary<string, double> CurrencyRates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public DateTime? CurrencyRatesUpdatedAt { get; set; }
+    public List<UnitConversionRecent> UnitRecents { get; set; } = new();
 
     static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch");
     static string FilePath => Path.Combine(Dir, "settings.json");
@@ -65,6 +78,8 @@ public class Settings
                 ?? throw new JsonException("The settings document contains no settings object.");
             settings.HolidayAlertCount = Math.Clamp(settings.HolidayAlertCount, 0, 3);
             settings.HolidayAlertSlotsMinutes ??= new List<int>();
+            settings.CurrencyRates ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            settings.UnitRecents ??= new List<UnitConversionRecent>();
             return settings;
         }
         catch (FileNotFoundException)

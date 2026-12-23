@@ -2,6 +2,8 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Numerics;
+using System.Text;
 using System.Text.Json.Serialization;
 
 namespace MyNotch;
@@ -2512,6 +2514,7 @@ record PinnedClipSnapshot(
         ["ft"] = ("L", 0.3048),
         ["yd"] = ("L", 0.9144),
         ["mi"] = ("L", 1609.344),
+        ["mg"] = ("M", 0.000001),
         ["g"] = ("M", 0.001),
         ["kg"] = ("M", 1),
         ["lb"] = ("M", 0.45359237),
@@ -2523,41 +2526,134 @@ record PinnedClipSnapshot(
 
     static readonly Dictionary<string, string[]> UnitChoices = new(StringComparer.Ordinal)
     {
-        ["Currency"] = new[] { "USD", "INR", "EUR", "GBP", "JPY", "AUD", "CAD", "SGD", "AED", "LKR" },
-        ["Length"] = new[] { "mm", "cm", "m", "km", "in", "ft", "mi" },
-        ["Mass"] = new[] { "mg", "g", "kg", "oz", "lb" },
-        ["Volume"] = new[] { "ml", "l", "gal" },
-        ["Temperature"] = new[] { "C", "F", "K" }
+        ["Currency"] = Array.Empty<string>(),
+        ["Length"] = new[] { "mm", "cm", "m", "km", "in", "ft", "yd", "mi" },
+        ["Mass"] = new[] { "mg", "g", "kg", "tonne", "oz", "lb" },
+        ["Volume"] = new[] { "ml", "l", "m³", "gal" },
+        ["Temperature"] = new[] { "C", "F", "K" },
+        ["Angle"] = new[] { "rad", "deg", "grad" },
+        ["Time"] = new[] { "ns", "µs", "ms", "s", "min", "h", "day", "week" },
+        ["Speed"] = new[] { "m/s", "km/h", "mph", "ft/s", "kn" },
+        ["Area"] = new[] { "mm²", "cm²", "m²", "km²", "ha", "acre", "ft²", "yd²" },
+        ["Frequency"] = new[] { "Hz", "kHz", "MHz", "GHz" },
+        ["Data / Bits & Bytes"] = new[] { "bit", "byte", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB" },
+        ["Data Rate"] = new[] { "bit/s", "kbit/s", "Mbit/s", "Gbit/s", "B/s", "KB/s", "MB/s", "GB/s", "KiB/s", "MiB/s", "GiB/s" },
+        ["Number Bases"] = new[] { "Bin", "Oct", "Dec", "Hex" }
     };
 
     static readonly Dictionary<string, (string Name, string Code)[]> CommonUnits = new(StringComparer.Ordinal)
     {
-        ["Currency"] = new[] { ("Euro", "EUR"), ("British Pound", "GBP"), ("Japanese Yen", "JPY") },
+        ["Currency"] = new[] { ("Euro", "EUR"), ("British Pound", "GBP"), ("Japanese Yen", "JPY"), ("Sri Lankan Rupee", "LKR") },
         ["Length"] = new[] { ("Metre", "m"), ("Foot", "ft"), ("Mile", "mi") },
         ["Mass"] = new[] { ("Kilogram", "kg"), ("Pound", "lb"), ("Ounce", "oz") },
         ["Volume"] = new[] { ("Litre", "l"), ("Millilitre", "ml"), ("Gallon", "gal") },
-        ["Temperature"] = new[] { ("Celsius", "C"), ("Fahrenheit", "F"), ("Kelvin", "K") }
+        ["Temperature"] = new[] { ("Celsius", "C"), ("Fahrenheit", "F"), ("Kelvin", "K") },
+        ["Angle"] = new[] { ("Radians", "rad"), ("Degrees", "deg"), ("Gradians", "grad") },
+        ["Time"] = new[] { ("Seconds", "s"), ("Minutes", "min"), ("Hours", "h"), ("Days", "day") },
+        ["Speed"] = new[] { ("Metres per second", "m/s"), ("Kilometres per hour", "km/h"), ("Miles per hour", "mph") },
+        ["Area"] = new[] { ("Square metres", "m²"), ("Hectares", "ha"), ("Acres", "acre") },
+        ["Frequency"] = new[] { ("Hertz", "Hz"), ("Kilohertz", "kHz"), ("Megahertz", "MHz") },
+        ["Data / Bits & Bytes"] = new[] { ("Bytes", "byte"), ("Megabytes", "MB"), ("Mebibytes", "MiB"), ("Gigabytes", "GB") },
+        ["Data Rate"] = new[] { ("Kilobits per second", "kbit/s"), ("Megabits per second", "Mbit/s"), ("Megabytes per second", "MB/s") },
+        ["Number Bases"] = new[] { ("Binary", "Bin"), ("Octal", "Oct"), ("Decimal", "Dec"), ("Hexadecimal", "Hex") }
     };
 
+    static readonly Dictionary<string, Dictionary<string, string>> UnitDisplayNames = new(StringComparer.Ordinal)
+    {
+        ["Length"] = new(StringComparer.Ordinal) { ["mm"] = "Millimetre", ["cm"] = "Centimetre", ["m"] = "Metre", ["km"] = "Kilometre", ["in"] = "Inch", ["ft"] = "Foot", ["yd"] = "Yard", ["mi"] = "Mile" },
+        ["Mass"] = new(StringComparer.Ordinal) { ["mg"] = "Milligram", ["g"] = "Gram", ["kg"] = "Kilogram", ["tonne"] = "Tonne", ["oz"] = "Ounce", ["lb"] = "Pound" },
+        ["Volume"] = new(StringComparer.Ordinal) { ["ml"] = "Millilitre", ["l"] = "Litre", ["m³"] = "Cubic metre", ["gal"] = "US gallon" },
+        ["Temperature"] = new(StringComparer.Ordinal) { ["C"] = "Celsius", ["F"] = "Fahrenheit", ["K"] = "Kelvin" },
+        ["Angle"] = new(StringComparer.Ordinal) { ["rad"] = "Radians", ["deg"] = "Degrees", ["grad"] = "Gradians" },
+        ["Time"] = new(StringComparer.Ordinal) { ["ns"] = "Nanoseconds", ["µs"] = "Microseconds", ["ms"] = "Milliseconds", ["s"] = "Seconds", ["min"] = "Minutes", ["h"] = "Hours", ["day"] = "Days", ["week"] = "Weeks" },
+        ["Speed"] = new(StringComparer.Ordinal) { ["m/s"] = "Metres per second", ["km/h"] = "Kilometres per hour", ["mph"] = "Miles per hour", ["ft/s"] = "Feet per second", ["kn"] = "Knots" },
+        ["Area"] = new(StringComparer.Ordinal) { ["mm²"] = "Square millimetres", ["cm²"] = "Square centimetres", ["m²"] = "Square metres", ["km²"] = "Square kilometres", ["ha"] = "Hectares", ["acre"] = "Acres", ["ft²"] = "Square feet", ["yd²"] = "Square yards" },
+        ["Frequency"] = new(StringComparer.Ordinal) { ["Hz"] = "Hertz", ["kHz"] = "Kilohertz", ["MHz"] = "Megahertz", ["GHz"] = "Gigahertz" },
+        ["Data / Bits & Bytes"] = new(StringComparer.Ordinal) { ["bit"] = "Bit", ["byte"] = "Byte", ["KB"] = "Kilobyte", ["MB"] = "Megabyte", ["GB"] = "Gigabyte", ["TB"] = "Terabyte", ["KiB"] = "Kibibyte", ["MiB"] = "Mebibyte", ["GiB"] = "Gibibyte", ["TiB"] = "Tebibyte" },
+        ["Data Rate"] = new(StringComparer.Ordinal) { ["bit/s"] = "Bits per second", ["kbit/s"] = "Kilobits per second", ["Mbit/s"] = "Megabits per second", ["Gbit/s"] = "Gigabits per second", ["B/s"] = "Bytes per second", ["KB/s"] = "Kilobytes per second", ["MB/s"] = "Megabytes per second", ["GB/s"] = "Gigabytes per second", ["KiB/s"] = "Kibibytes per second", ["MiB/s"] = "Mebibytes per second", ["GiB/s"] = "Gibibytes per second" },
+        ["Number Bases"] = new(StringComparer.Ordinal) { ["Bin"] = "Binary", ["Oct"] = "Octal", ["Dec"] = "Decimal", ["Hex"] = "Hexadecimal" }
+    };
+
+    static readonly Dictionary<string, Dictionary<string, double>> UnitFactors = new(StringComparer.Ordinal)
+    {
+        ["Length"] = new(StringComparer.Ordinal) { ["mm"] = .001, ["cm"] = .01, ["m"] = 1, ["km"] = 1000, ["in"] = .0254, ["ft"] = .3048, ["yd"] = .9144, ["mi"] = 1609.344 },
+        ["Mass"] = new(StringComparer.Ordinal) { ["mg"] = .000001, ["g"] = .001, ["kg"] = 1, ["tonne"] = 1000, ["oz"] = .028349523125, ["lb"] = .45359237 },
+        ["Volume"] = new(StringComparer.Ordinal) { ["ml"] = .001, ["l"] = 1, ["m³"] = 1000, ["gal"] = 3.785411784 },
+        ["Angle"] = new(StringComparer.Ordinal) { ["rad"] = 1, ["deg"] = Math.PI / 180, ["grad"] = Math.PI / 200 },
+        ["Time"] = new(StringComparer.Ordinal) { ["ns"] = 1e-9, ["µs"] = 1e-6, ["ms"] = .001, ["s"] = 1, ["min"] = 60, ["h"] = 3600, ["day"] = 86400, ["week"] = 604800 },
+        ["Speed"] = new(StringComparer.Ordinal) { ["m/s"] = 1, ["km/h"] = 1 / 3.6, ["mph"] = .44704, ["ft/s"] = .3048, ["kn"] = .5144444444444445 },
+        ["Area"] = new(StringComparer.Ordinal) { ["mm²"] = 1e-6, ["cm²"] = 1e-4, ["m²"] = 1, ["km²"] = 1e6, ["ha"] = 10000, ["acre"] = 4046.8564224, ["ft²"] = .09290304, ["yd²"] = .83612736 },
+        ["Frequency"] = new(StringComparer.Ordinal) { ["Hz"] = 1, ["kHz"] = 1000, ["MHz"] = 1e6, ["GHz"] = 1e9 },
+        ["Data / Bits & Bytes"] = new(StringComparer.Ordinal) { ["bit"] = 1, ["byte"] = 8, ["KB"] = 8000, ["MB"] = 8e6, ["GB"] = 8e9, ["TB"] = 8e12, ["KiB"] = 8192, ["MiB"] = 8388608, ["GiB"] = 8589934592, ["TiB"] = 8796093022208 },
+        ["Data Rate"] = new(StringComparer.Ordinal) { ["bit/s"] = 1, ["kbit/s"] = 1000, ["Mbit/s"] = 1e6, ["Gbit/s"] = 1e9, ["B/s"] = 8, ["KB/s"] = 8000, ["MB/s"] = 8e6, ["GB/s"] = 8e9, ["KiB/s"] = 8192, ["MiB/s"] = 8388608, ["GiB/s"] = 8589934592 }
+    };
+
+    static readonly string RatesCachePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "rates-cache.json");
+    sealed class RatesCacheDocument
+    {
+        public Dictionary<string, double> Rates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> CurrencyNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<string> RecentCurrencyCodes { get; set; } = new();
+        public DateTime UpdatedAt { get; set; }
+        public DateTime FetchedAt { get; set; }
+    }
+
     Dictionary<string, double>? _rates;
+    readonly Dictionary<string, string> _currencyNames = new(StringComparer.OrdinalIgnoreCase);
+    readonly List<string> _recentCurrencyCodes = new();
     Task? _ratesTask;
+    DateTime _lastRatesFetchStartedUtc;
     DateTime _ratesUpdatedAt;
+    DateTime _ratesFetchedAt;
     string? _ratesError;
+    bool _ratesAreLive;
+    bool _currencyChoicesRefreshPending;
     int _convRequestId;
-    bool _unitsInitializing;
-    readonly List<string> _unitRecents = new();
+    readonly List<UnitConversionRecent> _unitRecents = new();
+    readonly List<UnitConversionRecent> _unitSearchHistory = new();
     readonly Dictionary<string, (TextBlock Time, TextBlock Offset)> _worldClockLabels = new(StringComparer.OrdinalIgnoreCase);
 
     void InitializeUnits()
     {
-        _unitsInitializing = true;
+        SeedCurrencyNames();
+        LoadRatesCache();
         UnitCategoryCombo.ItemsSource = UnitChoices.Keys.ToArray();
         UnitCategoryCombo.SelectedItem = "Currency";
-        UnitInput.Text = "249";
+        UnitInput.Text = "1";
         ConfigureUnitChoices("Currency");
-        _unitsInitializing = false;
+        if (_rates == null && _st.CurrencyRates.Count > 0 && _st.CurrencyRatesUpdatedAt is DateTime updatedAt)
+        {
+            _rates = new Dictionary<string, double>(_st.CurrencyRates, StringComparer.OrdinalIgnoreCase);
+            _ratesUpdatedAt = updatedAt;
+            _ratesFetchedAt = updatedAt;
+            _ratesAreLive = false;
+        }
+        if (_rates != null) EnsureCurrencyNamesForRates(_rates.Keys);
+        _unitRecents.Clear();
+        foreach (UnitConversionRecent recent in _st.UnitRecents.Take(3))
+        {
+            if (recent == null) continue;
+            recent.Category = recent.Category switch
+            {
+                "Data" => "Data / Bits & Bytes",
+                "Number Base" => "Number Bases",
+                _ => recent.Category
+            };
+            if (string.IsNullOrWhiteSpace(recent.Category) ||
+                string.IsNullOrWhiteSpace(recent.From) || string.IsNullOrWhiteSpace(recent.To) ||
+                !UnitChoices.ContainsKey(recent.Category) ||
+                !IsValidUnit(recent.Category, recent.From) || !IsValidUnit(recent.Category, recent.To) ||
+                (recent.Category != "Number Bases" && !double.IsFinite(recent.Value)))
+                continue;
+            _unitRecents.Add(recent);
+        }
+        foreach (UnitConversionRecent recent in _unitRecents.AsEnumerable().Reverse())
+            RememberUnitSearch(recent.Category,
+                string.IsNullOrWhiteSpace(recent.InputText) ? recent.Value.ToString("0.###", CultureInfo.InvariantCulture) : recent.InputText,
+                recent.From, recent.To, recent.Result, recent.Value);
         UpdateUnits();
         UpdateUnitRecents();
+        SaveRatesCache();
     }
 
     void ConfigureUnitChoices(string category)
@@ -2568,7 +2664,15 @@ record PinnedClipSnapshot(
             "Length" => "km",
             "Mass" => "kg",
             "Volume" => "l",
-            _ => "C"
+            "Temperature" => "C",
+            "Angle" => "rad",
+            "Time" => "s",
+            "Speed" => "km/h",
+            "Area" => "m²",
+            "Frequency" => "Hz",
+            "Data / Bits & Bytes" => "MB",
+            "Data Rate" => "Mbit/s",
+            _ => "Dec"
         };
         string to = category switch
         {
@@ -2576,42 +2680,256 @@ record PinnedClipSnapshot(
             "Length" => "mi",
             "Mass" => "lb",
             "Volume" => "gal",
-            _ => "F"
+            "Temperature" => "F",
+            "Angle" => "deg",
+            "Time" => "min",
+            "Speed" => "mph",
+            "Area" => "acre",
+            "Frequency" => "kHz",
+            "Data / Bits & Bytes" => "MiB",
+            "Data Rate" => "MB/s",
+            _ => "Hex"
         };
-        string[] units = UnitChoices[category];
+        string[] units = category == "Currency"
+            ? GetCurrencyChoiceLabels()
+            : UnitChoices[category].Select(code => UnitLabel(category, code)).ToArray();
         UnitFromCombo.ItemsSource = units;
         UnitToCombo.ItemsSource = units;
-        UnitFromCombo.SelectedItem = from;
-        UnitToCombo.SelectedItem = to;
+        SetUnitSelection(UnitFromCombo, category, from);
+        SetUnitSelection(UnitToCombo, category, to);
+        UnitCategoryCombo.Width = 150;
+        UnitFromCombo.Width = UnitToCombo.Width = category == "Currency" ? 180 : 132;
+    }
+
+    void SeedCurrencyNames()
+    {
+        foreach (CultureInfo culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))
+        {
+            try
+            {
+                var region = new RegionInfo(culture.Name);
+                string code = region.ISOCurrencySymbol;
+                if (code.Length == 3 && !string.IsNullOrWhiteSpace(region.CurrencyEnglishName))
+                    _currencyNames[code] = region.CurrencyEnglishName;
+            }
+            catch (ArgumentException) { }
+        }
+
+        foreach (var (code, name) in new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["USD"] = "US Dollar", ["INR"] = "Indian Rupee", ["LKR"] = "Sri Lankan Rupee",
+            ["EUR"] = "Euro", ["GBP"] = "British Pound", ["JPY"] = "Japanese Yen"
+        })
+            _currencyNames[code] = name;
+    }
+
+    string[] GetCurrencyChoiceLabels() => _currencyNames
+        .OrderBy(pair => pair.Value, StringComparer.CurrentCultureIgnoreCase)
+        .Select(pair => CurrencyLabel(pair.Key))
+        .ToArray();
+
+    string CurrencyLabel(string code) => $"{CurrencyName(code)} ({code.ToUpperInvariant()})";
+
+    string CurrencyName(string code) => _currencyNames.TryGetValue(code, out string? name)
+        ? name
+        : $"{code.ToUpperInvariant()} Currency";
+
+    static string UnitCode(string category, string selected)
+    {
+        int start = selected.LastIndexOf(" (", StringComparison.Ordinal);
+        return selected.EndsWith(')') && start >= 0 ? selected[(start + 2)..^1] : selected;
+    }
+
+    static bool IsValidUnit(string category, string code) => category == "Currency"
+        ? code.Length == 3 && code.All(char.IsLetter)
+        : UnitChoices.TryGetValue(category, out string[]? choices) && choices.Contains(code, StringComparer.Ordinal);
+
+    string UnitLabel(string category, string code) => category == "Currency"
+        ? CurrencyLabel(code)
+        : UnitDisplayNames.TryGetValue(category, out Dictionary<string, string>? labels) && labels.TryGetValue(code, out string? name)
+            ? $"{name} ({code})"
+            : code;
+
+    void SetUnitSelection(ComboBox combo, string category, string code) => combo.SelectedItem = UnitLabel(category, code);
+
+    void LoadRatesCache()
+    {
+        try
+        {
+            if (!File.Exists(RatesCachePath)) return;
+            RatesCacheDocument? cached = JsonSerializer.Deserialize<RatesCacheDocument>(File.ReadAllText(RatesCachePath));
+            if (cached == null) return;
+            if (cached.Rates is { Count: > 0 })
+            {
+                _rates = new Dictionary<string, double>(cached.Rates, StringComparer.OrdinalIgnoreCase);
+                _ratesUpdatedAt = cached.UpdatedAt;
+                _ratesFetchedAt = cached.FetchedAt != default ? cached.FetchedAt : File.GetLastWriteTime(RatesCachePath);
+                _ratesAreLive = false;
+            }
+            if (cached.CurrencyNames != null)
+                foreach (var (code, name) in cached.CurrencyNames)
+                    if (code.Length == 3 && !string.IsNullOrWhiteSpace(name)) _currencyNames[code] = name;
+            if (cached.RecentCurrencyCodes != null)
+                foreach (string code in cached.RecentCurrencyCodes.Where(code => code.Length == 3))
+                    RememberCurrencyCode(code);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not load currency rates cache: {ex.Message}");
+        }
+    }
+
+    void SaveRatesCache()
+    {
+        string temporaryPath = RatesCachePath + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(RatesCachePath)!);
+            var cache = new RatesCacheDocument
+            {
+                Rates = _rates == null
+                    ? new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, double>(_rates, StringComparer.OrdinalIgnoreCase),
+                CurrencyNames = new Dictionary<string, string>(_currencyNames, StringComparer.OrdinalIgnoreCase),
+                RecentCurrencyCodes = _recentCurrencyCodes.ToList(),
+                UpdatedAt = _ratesUpdatedAt,
+                FetchedAt = _ratesFetchedAt
+            };
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(cache));
+            File.Move(temporaryPath, RatesCachePath, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Could not save currency rates cache: {ex.Message}");
+            try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { }
+        }
+    }
+
+    void RefreshCurrencyComboChoices()
+    {
+        if (UnitFromCombo.IsDropDownOpen || UnitToCombo.IsDropDownOpen)
+        {
+            _currencyChoicesRefreshPending = true;
+            return;
+        }
+        string? from = UnitFromCombo.SelectedItem is string selectedFrom ? UnitCode("Currency", selectedFrom) : null;
+        string? to = UnitToCombo.SelectedItem is string selectedTo ? UnitCode("Currency", selectedTo) : null;
+        string[] labels = GetCurrencyChoiceLabels();
+        UnitFromCombo.ItemsSource = labels;
+        UnitToCombo.ItemsSource = labels;
+        if (from != null) SetUnitSelection(UnitFromCombo, "Currency", from);
+        if (to != null) SetUnitSelection(UnitToCombo, "Currency", to);
+        _currencyChoicesRefreshPending = false;
     }
 
     void UnitCategory_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_unitsInitializing || UnitCategoryCombo.SelectedItem is not string category) return;
-        _unitsInitializing = true;
+        if (UnitCategoryCombo.SelectedItem is not string category || !UnitChoices.ContainsKey(category)) return;
         ConfigureUnitChoices(category);
-        _unitsInitializing = false;
-        UpdateUnits();
+        QueueUnitRefresh();
     }
 
     void UnitUnit_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!_unitsInitializing) UpdateUnits();
+        if (UnitCategoryCombo.SelectedItem as string == "Currency" && sender is ComboBox combo && combo.SelectedItem is string selected)
+        {
+            RememberCurrencyCode(UnitCode("Currency", selected));
+            SaveRatesCache();
+        }
+        QueueUnitRefresh();
+    }
+
+    void UnitCombo_DropDownClosed(object sender, EventArgs e)
+    {
+        if (_currencyChoicesRefreshPending && !UnitFromCombo.IsDropDownOpen && !UnitToCombo.IsDropDownOpen)
+            RefreshCurrencyComboChoices();
+        QueueUnitRefresh();
+    }
+
+    void QueueUnitRefresh() => Dispatcher.BeginInvoke(DispatcherPriority.DataBind, new Action(UpdateUnits));
+
+    void UnitCombo_DropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox combo) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => PositionUnitComboPopup(combo)));
+    }
+
+    void PositionUnitComboPopup(ComboBox combo)
+    {
+        if (!combo.IsDropDownOpen || UnitConversionCard.ActualWidth <= 0 ||
+            combo.Template.FindName("PART_Popup", combo) is not System.Windows.Controls.Primitives.Popup popup)
+            return;
+
+        Point comboTop = combo.TranslatePoint(new Point(0, 0), UnitConversionCard);
+        double cardWidth = UnitConversionCard.ActualWidth;
+        double cardBottom = UnitConversionCard.ActualHeight - 8;
+        double spaceAbove = Math.Max(0, comboTop.Y - 8);
+        double spaceBelow = Math.Max(0, cardBottom - comboTop.Y - combo.ActualHeight);
+        bool placeAbove = spaceBelow < 120 && spaceAbove > spaceBelow;
+        double availableSpace = placeAbove ? spaceAbove : spaceBelow;
+        combo.MaxDropDownHeight = Math.Max(0, Math.Min(160, availableSpace - 4));
+
+        popup.Placement = placeAbove
+            ? System.Windows.Controls.Primitives.PlacementMode.Top
+            : System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        popup.VerticalOffset = 0;
+        if (popup.Child is not FrameworkElement popupContent) return;
+
+        double popupWidth = combo.ActualWidth;
+        var typeface = new Typeface(combo.FontFamily, combo.FontStyle, combo.FontWeight, combo.FontStretch);
+        double pixelsPerDip = VisualTreeHelper.GetDpi(combo).PixelsPerDip;
+        foreach (object item in combo.Items)
+        {
+            string label = item?.ToString() ?? "";
+            var measured = new FormattedText(label, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                typeface, Math.Max(combo.FontSize, 14), combo.Foreground, pixelsPerDip);
+            popupWidth = Math.Max(popupWidth, measured.WidthIncludingTrailingWhitespace + 26);
+        }
+        popupWidth = Math.Min(cardWidth, Math.Ceiling(popupWidth));
+        popupContent.Width = popupWidth;
+        popupContent.MinWidth = combo.ActualWidth;
+        popupContent.MaxWidth = cardWidth;
+
+        double popupLeft = Math.Clamp(comboTop.X, 0, Math.Max(0, cardWidth - popupWidth));
+        popup.HorizontalOffset = popupLeft - comboTop.X;
     }
 
     void UnitInput_Changed(object sender, TextChangedEventArgs e)
     {
-        if (!_unitsInitializing && IsLoaded) UpdateUnits();
+        if (IsLoaded) UpdateUnits();
     }
 
     void UnitsSwap_Click(object sender, RoutedEventArgs e)
     {
         if (UnitFromCombo.SelectedItem is not string from || UnitToCombo.SelectedItem is not string to) return;
-        _unitsInitializing = true;
         UnitFromCombo.SelectedItem = to;
         UnitToCombo.SelectedItem = from;
-        _unitsInitializing = false;
         UpdateUnits();
+    }
+
+    void UnitsCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (UnitOutput.Text is "—" or "Loading…" || UnitToCombo.SelectedItem is not string selectedTo) return;
+        string to = UnitCategoryCombo.SelectedItem is string category ? UnitCode(category, selectedTo) : selectedTo;
+        try
+        {
+            string copiedText = $"{UnitOutput.Text} {to}";
+            Clipboard.SetText(copiedText);
+            MarkClipboardHandled();
+            string kind = IsLink(copiedText) ? "Link" : "Text";
+            AddClip(new ClipItem
+            {
+                Kind = kind,
+                Text = copiedText,
+                ContentKey = kind + ":" + copiedText
+            });
+            ShowBanner("Copied", 2, "Conversion result", "📋");
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("copy unit result", ex);
+            ShowBanner("Copy failed", 4, ex.Message, "📋");
+        }
     }
 
     static bool TryUnitConversion(double value, string category, string from, string to, out double result)
@@ -2621,10 +2939,10 @@ record PinnedClipSnapshot(
             result = FromC(ToC(value, from.ToLowerInvariant()), to.ToLowerInvariant());
             return true;
         }
-        if (Units.TryGetValue(from.ToLowerInvariant(), out var source) &&
-            Units.TryGetValue(to.ToLowerInvariant(), out var target) && source.cat == target.cat)
+        if (UnitFactors.TryGetValue(category, out Dictionary<string, double>? factors) &&
+            factors.TryGetValue(from, out double source) && factors.TryGetValue(to, out double target))
         {
-            result = value * source.f / target.f;
+            result = value * source / target;
             return true;
         }
         result = 0;
@@ -2633,6 +2951,11 @@ record PinnedClipSnapshot(
 
     bool TryConvertCurrency(double value, string from, string to, out double result)
     {
+        if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase))
+        {
+            result = value;
+            return true;
+        }
         if (_rates != null &&
             _rates.TryGetValue(from.ToUpperInvariant(), out double source) &&
             _rates.TryGetValue(to.ToUpperInvariant(), out double target) && source != 0)
@@ -2644,11 +2967,99 @@ record PinnedClipSnapshot(
         return false;
     }
 
+    string DisplayUnitName(string category, string code) => category == "Currency"
+        ? CurrencyName(code)
+        : UnitDisplayNames.TryGetValue(category, out Dictionary<string, string>? labels) && labels.TryGetValue(code, out string? name)
+            ? name
+            : code;
+
+    static int NumberBase(string code) => code switch
+    {
+        "Bin" => 2, "Oct" => 8, "Dec" => 10, "Hex" => 16, _ => 0
+    };
+
+    static bool TryParseInteger(string text, string from, out BigInteger result)
+    {
+        result = BigInteger.Zero;
+        int radix = NumberBase(from);
+        if (radix == 0) return false;
+        string digits = text.Trim().Replace("_", "", StringComparison.Ordinal);
+        if (digits.Length == 0) return false;
+        bool negative = digits.StartsWith("-", StringComparison.Ordinal);
+        if (digits.StartsWith('+') || negative) digits = digits[1..];
+        string prefix = radix switch { 2 => "0b", 8 => "0o", 16 => "0x", _ => "" };
+        if (prefix.Length > 0 && digits.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) digits = digits[2..];
+        if (digits.Length == 0) return false;
+
+        BigInteger parsed = BigInteger.Zero;
+        foreach (char raw in digits)
+        {
+            char digitChar = char.ToUpperInvariant(raw);
+            int digit = digitChar is >= '0' and <= '9' ? digitChar - '0' :
+                digitChar is >= 'A' and <= 'F' ? digitChar - 'A' + 10 : -1;
+            if (digit < 0 || digit >= radix) return false;
+            parsed = parsed * radix + digit;
+        }
+        result = negative ? -parsed : parsed;
+        return true;
+    }
+
+    static string FormatInteger(BigInteger value, string to)
+    {
+        int radix = NumberBase(to);
+        if (radix == 0) return "—";
+        if (value.IsZero) return "0";
+        bool negative = value.Sign < 0;
+        value = BigInteger.Abs(value);
+        const string alphabet = "0123456789ABCDEF";
+        var output = new StringBuilder();
+        while (value > 0)
+        {
+            BigInteger remainder = value % radix;
+            output.Append(alphabet[(int)remainder]);
+            value /= radix;
+        }
+        if (negative) output.Append('-');
+        char[] chars = output.ToString().ToCharArray();
+        Array.Reverse(chars);
+        return new string(chars);
+    }
+
+    static bool TryConvertNumberBase(string input, string from, string to, out string result)
+    {
+        if (TryParseInteger(input, from, out BigInteger value))
+        {
+            result = FormatInteger(value, to);
+            return true;
+        }
+        result = "—";
+        return false;
+    }
+
     void UpdateUnits()
     {
-        if (!_unitsInitializing && UnitFromCombo.SelectedItem is string from &&
-            UnitToCombo.SelectedItem is string to && UnitCategoryCombo.SelectedItem is string category)
+        if (UnitCategoryCombo.SelectedItem is string category &&
+            UnitFromCombo.SelectedItem is string selectedFrom && UnitToCombo.SelectedItem is string selectedTo)
         {
+            string from = UnitCode(category, selectedFrom);
+            string to = UnitCode(category, selectedTo);
+            if (category == "Currency")
+            {
+                RememberCurrencyCode(from);
+                RememberCurrencyCode(to);
+            }
+            if (category == "Number Bases")
+            {
+                bool convertedBase = TryConvertNumberBase(UnitInput.Text, from, to, out string convertedText);
+                UnitOutput.Text = convertedBase ? convertedText : "—";
+                UnitRateStatus.Text = convertedBase
+                    ? "Number base conversion · integer"
+                    : "Enter an integer valid for the selected base";
+                UnitRateStatus.ToolTip = null;
+                if (convertedBase) RememberUnitSearch(category, UnitInput.Text.Trim(), from, to, convertedText, 0);
+                UpdateUnitCommon(category, 0, from, convertedBase);
+                return;
+            }
             if (!double.TryParse(UnitInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
             {
                 UnitOutput.Text = "—";
@@ -2664,102 +3075,216 @@ record PinnedClipSnapshot(
             if (converted)
             {
                 UnitOutput.Text = resultCurrency.ToString("0.###", CultureInfo.InvariantCulture);
-                UnitRateStatus.Text = category == "Currency"
-                    ? $"Live rates · updated {_ratesUpdatedAt:HH:mm}"
-                    : $"{category} conversion · instant";
+                RememberUnitSearch(category, UnitInput.Text.Trim(), from, to, UnitOutput.Text, value);
+                if (category == "Currency")
+                {
+                    string sameCurrency = string.Equals(from, to, StringComparison.OrdinalIgnoreCase) ? "Same currency · 1:1 · " : "";
+                    UnitRateStatus.Text = _rates == null
+                        ? $"{sameCurrency}Cached/Fallback rates unavailable"
+                    : $"{sameCurrency}{RateStatusText()}";
+                }
+                else UnitRateStatus.Text = $"{category} conversion · instant";
             }
             else
             {
                 UnitOutput.Text = _ratesTask is { IsCompleted: false } ? "Loading…" : "—";
                 UnitRateStatus.Text = _ratesTask is { IsCompleted: false }
-                    ? "Loading live currency rates..."
-                    : _ratesError == null ? "Rates unavailable · refresh to retry" : "Live rates unavailable · refresh to retry";
+                    ? "Loading live rates..."
+                    : _rates == null ? "Cached/Fallback rates unavailable · refresh to retry" : $"{RateStatusText()} · refresh to retry";
             }
             UnitRateStatus.ToolTip = _ratesError;
             UpdateUnitCommon(category, value, from, true);
             return;
         }
+        UnitOutput.Text = "—";
+        UnitRateStatus.Text = "Select a category and units";
+        UnitRateStatus.ToolTip = null;
         UpdateUnitCommon(UnitCategoryCombo.SelectedItem as string ?? "Currency", 0, "", false);
+    }
+
+    string RateStatusText()
+    {
+        DateTime timestamp = _ratesFetchedAt != default ? _ratesFetchedAt : _ratesUpdatedAt;
+        string time = timestamp == default ? "timestamp unavailable" : timestamp.ToString("dd MMM yyyy HH:mm", CultureInfo.CurrentCulture);
+        return _ratesAreLive ? $"Live rates · fetched {time}" : $"Cached/Fallback rates · cached {time}";
     }
 
     void UpdateUnitCommon(string category, double value, string from, bool hasInput)
     {
         UnitCommonPanel.Children.Clear();
-        foreach (var (name, code) in CommonUnits[category])
+        foreach (UnitConversionRecent recent in _unitSearchHistory.Where(item => item.Category == category).Take(5))
         {
-            string converted = hasInput &&
-                (category == "Currency"
-                    ? TryConvertCurrency(value, from, code, out double result)
-                    : TryUnitConversion(value, category, from, code, out result))
-                ? result.ToString("0.###", CultureInfo.InvariantCulture)
-                : "—";
-            var row = new Grid { Margin = new Thickness(0, 3, 0, 5) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new TextBlock
+            string fromName = DisplayUnitName(category, recent.From);
+            string toName = DisplayUnitName(category, recent.To);
+            string input = string.IsNullOrWhiteSpace(recent.InputText)
+                ? recent.Value.ToString("0.###", CultureInfo.InvariantCulture)
+                : recent.InputText;
+            string details = $"{input} {fromName} → {recent.Result} {toName}";
+            UnitCommonPanel.Children.Add(new TextBlock
             {
-                Text = name,
-                FontSize = 14,
+                Text = details,
+                FontSize = 13,
                 Foreground = Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
+                TextTrimming = TextTrimming.WordEllipsis,
+                ToolTip = details,
+                Margin = new Thickness(0, 3, 0, 5)
             });
-            var resultText = new TextBlock
-            {
-                Text = $"{converted}  {code}",
-                FontSize = 14,
-                Foreground = Br("#A3A5B1"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(resultText, 1);
-            row.Children.Add(resultText);
-            UnitCommonPanel.Children.Add(row);
+        }
+    }
+
+    void RememberUnitSearch(string category, string input, string from, string to, string result, double value)
+    {
+        _unitSearchHistory.RemoveAll(item => item.Category == category && item.From == from && item.To == to);
+        _unitSearchHistory.Insert(0, new UnitConversionRecent
+        {
+            Category = category,
+            Value = value,
+            InputText = input,
+            From = from,
+            To = to,
+            Result = result
+        });
+        int categoryCount = 0;
+        for (int index = 0; index < _unitSearchHistory.Count; index++)
+        {
+            if (_unitSearchHistory[index].Category != category) continue;
+            if (++categoryCount > 5) _unitSearchHistory.RemoveAt(index--);
         }
     }
 
     void UnitsSaveRecent_Click(object sender, RoutedEventArgs e)
     {
         if (UnitOutput.Text is "—" or "Loading…" ||
-            UnitFromCombo.SelectedItem is not string from ||
-            UnitToCombo.SelectedItem is not string to ||
-            !double.TryParse(UnitInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+            UnitCategoryCombo.SelectedItem is not string category ||
+            UnitFromCombo.SelectedItem is not string selectedFrom ||
+            UnitToCombo.SelectedItem is not string selectedTo)
             return;
-        string recent = $"{value:0.###} {from} → {UnitOutput.Text} {to}";
-        _unitRecents.Remove(recent);
-        _unitRecents.Insert(0, recent);
+
+        string from = UnitCode(category, selectedFrom);
+        string to = UnitCode(category, selectedTo);
+        bool numeric = double.TryParse(UnitInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value);
+        if (category == "Number Bases")
+        {
+            if (!TryParseInteger(UnitInput.Text, from, out BigInteger integer)) return;
+            value = (double)integer;
+        }
+        else if (!numeric || !double.IsFinite(value)) return;
+
+        _unitRecents.RemoveAll(recent => recent.Category == category &&
+            string.Equals(string.IsNullOrWhiteSpace(recent.InputText) ? recent.Value.ToString("0.###", CultureInfo.InvariantCulture) : recent.InputText,
+                UnitInput.Text.Trim(), StringComparison.OrdinalIgnoreCase) && recent.From == from && recent.To == to);
+        _unitRecents.Insert(0, new UnitConversionRecent
+        {
+            Category = category,
+            Value = value,
+            InputText = UnitInput.Text.Trim(),
+            From = from,
+            To = to,
+            Result = UnitOutput.Text
+        });
         if (_unitRecents.Count > 3) _unitRecents.RemoveAt(_unitRecents.Count - 1);
+        SaveUnitRecents();
         UpdateUnitRecents();
+    }
+
+    void SaveUnitRecents()
+    {
+        _st.UnitRecents = _unitRecents.ToList();
+        _st.Save();
     }
 
     void UpdateUnitRecents()
     {
         UnitRecentPanel.Children.Clear();
+        UnitRecentClearButton.IsEnabled = _unitRecents.Count > 0;
         if (_unitRecents.Count == 0)
         {
             UnitRecentPanel.Children.Add(new TextBlock
             {
-                Text = "Your saved conversions appear here",
+                Text = "No saved conversions",
                 FontSize = 13,
                 Foreground = Br("#70727D"),
                 TextWrapping = TextWrapping.Wrap
             });
             return;
         }
-        foreach (string recent in _unitRecents)
-            UnitRecentPanel.Children.Add(new TextBlock
+        foreach (UnitConversionRecent recent in _unitRecents)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var label = new TextBlock
             {
-                Text = recent,
+                Text = $"{(recent.Category == "Number Bases" && !string.IsNullOrWhiteSpace(recent.InputText) ? recent.InputText : recent.Value.ToString("0.###", CultureInfo.InvariantCulture))} {recent.From} → {recent.Result} {recent.To}",
                 FontSize = 13,
                 Foreground = Br("#A3A5B1"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 0, 0, 4)
-            });
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Tag = recent,
+                ToolTip = "Click to restore this conversion"
+            };
+            label.MouseLeftButtonUp += UnitRecent_Click;
+            row.Children.Add(label);
+            var deleteButton = new Button
+            {
+                Content = "×",
+                Style = (Style)FindResource("Pill"),
+                FontSize = 14,
+                Padding = new Thickness(7, 0, 7, 1),
+                Margin = new Thickness(4, 0, 0, 0),
+                Tag = recent,
+                ToolTip = "Delete this conversion"
+            };
+            deleteButton.Click += UnitRecentDelete_Click;
+            Grid.SetColumn(deleteButton, 1);
+            row.Children.Add(deleteButton);
+            UnitRecentPanel.Children.Add(row);
+        }
     }
 
-    async void RatesRefresh_Click(object sender, RoutedEventArgs e) => await LoadRates();
+    void UnitRecent_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not TextBlock { Tag: UnitConversionRecent recent } ||
+            !UnitChoices.ContainsKey(recent.Category)) return;
 
-    Task LoadRates()
+        UnitCategoryCombo.SelectedItem = recent.Category;
+        ConfigureUnitChoices(recent.Category);
+        UnitInput.Text = !string.IsNullOrWhiteSpace(recent.InputText)
+            ? recent.InputText
+            : recent.Value.ToString("0.###", CultureInfo.InvariantCulture);
+        SetUnitSelection(UnitFromCombo, recent.Category, recent.From);
+        SetUnitSelection(UnitToCombo, recent.Category, recent.To);
+        UpdateUnits();
+        e.Handled = true;
+    }
+
+    void UnitRecentDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: UnitConversionRecent recent })
+        {
+            _unitRecents.Remove(recent);
+            SaveUnitRecents();
+            UpdateUnitRecents();
+        }
+    }
+
+    void UnitRecentClear_Click(object sender, RoutedEventArgs e)
+    {
+        _unitRecents.Clear();
+        SaveUnitRecents();
+        UpdateUnitRecents();
+    }
+
+    async void RatesRefresh_Click(object sender, RoutedEventArgs e) => await LoadRates(forceRefresh: true);
+
+    Task LoadRates(bool forceRefresh = false)
     {
         if (_ratesTask is { IsCompleted: false }) return _ratesTask;
+        if (!forceRefresh && _lastRatesFetchStartedUtc != default &&
+            DateTime.UtcNow - _lastRatesFetchStartedUtc < TimeSpan.FromHours(1))
+            return Task.CompletedTask;
+        _lastRatesFetchStartedUtc = DateTime.UtcNow;
         _ratesError = null;
         _ratesTask = LoadRatesCore();
         if (IsLoaded && UnitRateStatus != null) UpdateUnits();
@@ -2768,26 +3293,118 @@ record PinnedClipSnapshot(
 
     async Task LoadRatesCore()
     {
+        var ratesTask = FetchLiveRates();
+        var namesTask = FetchCurrencyNames();
+        await Task.WhenAll(ratesTask, namesTask);
+
+        var (liveRates, updatedAt, rateError) = await ratesTask;
+        var (liveNames, namesError) = await namesTask;
+        if (liveNames != null)
+        {
+            foreach (var (code, name) in liveNames) _currencyNames[code] = name;
+            _currencyNames["USD"] = "US Dollar";
+            _currencyNames["INR"] = "Indian Rupee";
+            _currencyNames["LKR"] = "Sri Lankan Rupee";
+            _currencyNames["EUR"] = "Euro";
+            _currencyNames["GBP"] = "British Pound";
+            _currencyNames["JPY"] = "Japanese Yen";
+            EnsureCurrencyNamesForRates(liveRates?.Keys);
+            if (UnitCategoryCombo.SelectedItem as string == "Currency") RefreshCurrencyComboChoices();
+        }
+
+        if (liveRates != null)
+        {
+            _rates = liveRates;
+            _ratesUpdatedAt = updatedAt;
+            _ratesFetchedAt = DateTime.Now;
+            _ratesAreLive = true;
+            _ratesError = null;
+            _st.CurrencyRates = new Dictionary<string, double>(liveRates, StringComparer.OrdinalIgnoreCase);
+            _st.CurrencyRatesUpdatedAt = _ratesUpdatedAt;
+            _st.Save();
+        }
+        else
+        {
+            _ratesAreLive = false;
+            _ratesError = rateError;
+        }
+
+        if (_rates != null) EnsureCurrencyNamesForRates(_rates.Keys);
+        if (namesError != null && liveNames == null && rateError == null)
+            _ratesError = $"Currency names could not refresh: {namesError}";
+        SaveRatesCache();
+        if (IsLoaded && UnitRateStatus != null) UpdateUnits();
+    }
+
+    async Task<(Dictionary<string, double>? Rates, DateTime UpdatedAt, string? Error)> FetchLiveRates()
+    {
         try
         {
-            var response = await Http.GetStringAsync("https://open.er-api.com/v6/latest/USD");
-            using var document = JsonDocument.Parse(response);
+            string response = await Http.GetStringAsync("https://open.er-api.com/v6/latest/USD");
+            using JsonDocument document = JsonDocument.Parse(response);
+            JsonElement root = document.RootElement;
+            if (!root.TryGetProperty("result", out JsonElement result) || result.GetString() != "success")
+                throw new JsonException("The live rates service returned an unsuccessful response.");
+            if (!root.TryGetProperty("rates", out JsonElement rateValues) || rateValues.ValueKind != JsonValueKind.Object)
+                throw new JsonException("The live rates response did not contain a rate table.");
             var rates = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            foreach (var rate in document.RootElement.GetProperty("rates").EnumerateObject())
-                rates[rate.Name] = rate.Value.GetDouble();
+            foreach (JsonProperty rate in rateValues.EnumerateObject())
+                if (rate.Value.TryGetDouble(out double value) && double.IsFinite(value) && value > 0)
+                    rates[rate.Name.ToUpperInvariant()] = value;
             if (!rates.ContainsKey("USD")) throw new JsonException("The response did not include USD rates.");
-            _rates = rates;
-            _ratesUpdatedAt = DateTime.Now;
-            _ratesError = null;
+            DateTime updatedAt = DateTime.Now;
+            if (root.TryGetProperty("time_last_update_unix", out JsonElement timestamp) && timestamp.TryGetInt64(out long unixTime))
+                updatedAt = DateTimeOffset.FromUnixTimeSeconds(unixTime).LocalDateTime;
+            return (rates, updatedAt, null);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidOperationException or IOException or ArgumentOutOfRangeException)
         {
-            _ratesError = ex.Message;
+            return (null, default, ex.Message);
         }
-        finally
+    }
+
+    async Task<(Dictionary<string, string>? Names, string? Error)> FetchCurrencyNames()
+    {
+        try
         {
-            if (IsLoaded && UnitRateStatus != null) UpdateUnits();
+            string response = await Http.GetStringAsync("https://staticdata.dev/v1/currencies.json");
+            using JsonDocument document = JsonDocument.Parse(response);
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonElement currency in document.RootElement.EnumerateArray())
+            {
+                if (!currency.TryGetProperty("code", out JsonElement codeElement) ||
+                    !currency.TryGetProperty("name", out JsonElement nameElement)) continue;
+                string? code = codeElement.GetString();
+                string? name = nameElement.GetString();
+                if (code?.Length == 3 && !string.IsNullOrWhiteSpace(name)) names[code.ToUpperInvariant()] = name.Trim();
+            }
+            if (names.Count < 100) throw new JsonException("The currency catalogue was incomplete.");
+            return (names, null);
         }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or InvalidOperationException or IOException)
+        {
+            return (null, ex.Message);
+        }
+    }
+
+    void EnsureCurrencyNamesForRates(IEnumerable<string>? codes)
+    {
+        if (codes == null) return;
+        foreach (string code in codes)
+        {
+            if (_currencyNames.ContainsKey(code)) continue;
+            _currencyNames[code] = $"{code.ToUpperInvariant()} Currency";
+        }
+        if (UnitCategoryCombo?.SelectedItem as string == "Currency") RefreshCurrencyComboChoices();
+    }
+
+    void RememberCurrencyCode(string code)
+    {
+        if (code.Length != 3 || !code.All(char.IsLetter)) return;
+        int existingIndex = _recentCurrencyCodes.FindIndex(recent => string.Equals(recent, code, StringComparison.OrdinalIgnoreCase));
+        if (existingIndex >= 0) _recentCurrencyCodes.RemoveAt(existingIndex);
+        _recentCurrencyCodes.Insert(0, code.ToUpperInvariant());
+        if (_recentCurrencyCodes.Count > 12) _recentCurrencyCodes.RemoveAt(_recentCurrencyCodes.Count - 1);
     }
 
     static double ToC(double v, string u) => u == "c" ? v : u == "f" ? (v - 32) * 5 / 9 : v - 273.15;

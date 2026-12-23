@@ -304,7 +304,8 @@
 								   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
 								<Border Background="#1A1B22" BorderBrush="#34353D" BorderThickness="1"
 										CornerRadius="8" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
-									<ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True">
+									<ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True"
+												VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
 										<ItemsPresenter/>
 									</ScrollViewer>
 								</Border>
@@ -1269,7 +1270,7 @@
 							<ColumnDefinition Width="1.25*"/>
 							<ColumnDefinition Width="1*"/>
 						</Grid.ColumnDefinitions>
-						<Border Grid.Column="0" Style="{StaticResource Card}" Padding="14">
+						<Border x:Name="UnitConversionCard" Grid.Column="0" Style="{StaticResource Card}" Padding="14">
 							<Grid>
 								<Grid.RowDefinitions>
 									<RowDefinition Height="Auto"/>
@@ -1282,8 +1283,9 @@
 										<TextBlock Text="UNITS" Style="{StaticResource Cap}" Margin="0,0,0,2"/>
 										<TextBlock Text="Conversion" FontSize="19" FontWeight="SemiBold" Foreground="White"/>
 									</StackPanel>
-									<ComboBox x:Name="UnitCategoryCombo" Width="118" Height="32" HorizontalAlignment="Right"
-											  VerticalAlignment="Center" SelectionChanged="UnitCategory_Changed"/>
+									<ComboBox x:Name="UnitCategoryCombo" Width="118" Height="32" MaxDropDownHeight="160" HorizontalAlignment="Right"
+											  VerticalAlignment="Center" SelectionChanged="UnitCategory_Changed"
+											  DropDownOpened="UnitCombo_DropDownOpened" DropDownClosed="UnitCombo_DropDownClosed"/>
 								</Grid>
 								<Border Grid.Row="1" Background="#111216" CornerRadius="13" Padding="10" Margin="0,12,0,5">
 									<Grid>
@@ -1291,11 +1293,12 @@
 											<ColumnDefinition Width="*"/>
 											<ColumnDefinition Width="Auto"/>
 										</Grid.ColumnDefinitions>
-										<TextBox x:Name="UnitInput" Text="249" FontSize="24" FontWeight="SemiBold"
+										<TextBox x:Name="UnitInput" Text="1" FontSize="24" FontWeight="SemiBold"
 												 Background="Transparent" Padding="0" VerticalContentAlignment="Center"
 												 TextChanged="UnitInput_Changed" AutomationProperties.Name="Amount to convert"/>
-										<ComboBox x:Name="UnitFromCombo" Grid.Column="1" Width="98" Height="34"
-												  VerticalAlignment="Center" SelectionChanged="UnitUnit_Changed"/>
+										<ComboBox x:Name="UnitFromCombo" Grid.Column="1" Width="98" Height="34" MaxDropDownHeight="160"
+												  VerticalAlignment="Center" SelectionChanged="UnitUnit_Changed"
+												  DropDownOpened="UnitCombo_DropDownOpened" DropDownClosed="UnitCombo_DropDownClosed"/>
 									</Grid>
 								</Border>
 								<Border Grid.Row="2" Background="#111216" CornerRadius="13" Padding="10" Margin="0,5,0,0">
@@ -1303,11 +1306,15 @@
 										<Grid.ColumnDefinitions>
 											<ColumnDefinition Width="*"/>
 											<ColumnDefinition Width="Auto"/>
+											<ColumnDefinition Width="Auto"/>
 										</Grid.ColumnDefinitions>
 										<TextBlock x:Name="UnitOutput" Text="—" FontSize="24" FontWeight="SemiBold"
 												   Foreground="White" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-										<ComboBox x:Name="UnitToCombo" Grid.Column="1" Width="98" Height="34"
-												  VerticalAlignment="Center" SelectionChanged="UnitUnit_Changed"/>
+										<Button Grid.Column="1" Style="{StaticResource Pill}" Content="Copy" Click="UnitsCopy_Click"
+												Padding="7,4" Margin="0,0,6,0" FontSize="12" VerticalAlignment="Center"/>
+										<ComboBox x:Name="UnitToCombo" Grid.Column="2" Width="98" Height="34" MaxDropDownHeight="160"
+												  VerticalAlignment="Center" SelectionChanged="UnitUnit_Changed"
+												  DropDownOpened="UnitCombo_DropDownOpened" DropDownClosed="UnitCombo_DropDownClosed"/>
 									</Grid>
 								</Border>
 								<Grid Grid.Row="3" Margin="0,8,0,0">
@@ -1315,10 +1322,12 @@
 										<ColumnDefinition Width="*"/>
 										<ColumnDefinition Width="Auto"/>
 									</Grid.ColumnDefinitions>
-									<StackPanel VerticalAlignment="Center">
-										<TextBlock x:Name="UnitRateStatus" Text="Enter an amount to convert" Foreground="#A1A1AA" FontSize="13"/>
-										<TextBlock Text="Rates refresh when you open this page" Foreground="#70727D" FontSize="12" Margin="0,3,0,0"/>
-									</StackPanel>
+									<Grid.RowDefinitions>
+										<RowDefinition Height="Auto"/>
+										<RowDefinition Height="Auto"/>
+									</Grid.RowDefinitions>
+									<TextBlock x:Name="UnitRateStatus" Text="Enter an amount to convert" Foreground="#A1A1AA"
+										   FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"/>
 									<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
 										<Button Style="{StaticResource Pill}" Content="Swap" Click="UnitsSwap_Click" Padding="10,6"/>
 										<Button Style="{StaticResource Pill}" Content="Save" Click="UnitsSaveRecent_Click" Padding="10,6"/>
@@ -1340,7 +1349,11 @@
 											Padding="8,3" Margin="0" ToolTip="Refresh live currency rates"/>
 								</Grid>
 								<StackPanel x:Name="UnitCommonPanel" Grid.Row="1" Margin="0,6,0,4"/>
-								<TextBlock Grid.Row="2" Text="RECENT" Style="{StaticResource Cap}" FontSize="12" Margin="0,8,0,4"/>
+								<Grid Grid.Row="2" Margin="0,8,0,4">
+									<TextBlock Text="RECENT" Style="{StaticResource Cap}" FontSize="12" VerticalAlignment="Center"/>
+									<Button x:Name="UnitRecentClearButton" Style="{StaticResource Pill}" Content="Clear" Click="UnitRecentClear_Click"
+											HorizontalAlignment="Right" Padding="8,3" Margin="0" FontSize="12" ToolTip="Clear saved conversions"/>
+								</Grid>
 								<StackPanel x:Name="UnitRecentPanel" Grid.Row="3"/>
 							</Grid>
 						</Border>
