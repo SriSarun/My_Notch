@@ -6,40 +6,6 @@ using System.Text.Json.Serialization;
 
 namespace MyNotch;
 
-class ClipItem
-{
-    public string Kind = "Text";
-    public string Text = "";
-    public string MediaPath = "";
-    public string CachePath = "";
-    public string ContentKey = "";
-    public long SizeBytes;
-    public bool Pinned { get; set; }
-    public System.Windows.Media.ImageSource? Thumbnail { get; set; }
-
-    public string SearchText => $"{Text} {MediaPath}";
-
-    public string DisplayText
-    {
-        get
-        {
-            if (Kind == "Image" && Thumbnail != null) return "";
-            string title = Kind switch
-            {
-                "Image" => "Image",
-                "Video" => Path.GetFileName(MediaPath),
-                _ => Text.Replace("\r", " ").Replace("\n", " ")
-            };
-            if (title.Length > 44) title = title[..44] + "...";
-            return Kind is "Text" or "Link" ? title : $"[{Kind}] {title}";
-        }
-    }
-
-    public override string ToString() => DisplayText;
-}
-
-record PinnedClipSnapshot(string Kind, string Text, string MediaPath, string CachePath, string ContentKey, long SizeBytes);
-
 sealed class NoteChecklistItem : INotifyPropertyChanged
 {
     string _text = "";
@@ -471,8 +437,91 @@ public partial class MainWindow
     {
         ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".m4v"
     };
+    static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tiff", ".tif"
+    };
     static string ClipboardCacheDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "clipboard");
+    bool _suppressClipSelection;
+    bool _clipVideoPendingPlay;
+    bool _clipVideoIsPlaying;
+    bool _clipVideoIsMuted;
+    bool _clipVideoSeeking;
+    bool _updatingClipVideoProgress;
+    string? _clipVideoSourcePath;
+    DispatcherTimer? _clipVideoTimer;
+
+class ClipItem
+{
+    public string Kind { get; set; } = "Text";
+    public string Text = "";
+    public string MediaPath = "";
+    public string CachePath = "";
+    public string ContentKey = "";
+    public string ImageName = "";
+    public long SizeBytes;
+    public bool Pinned { get; set; }
+    public System.Windows.Media.ImageSource? Thumbnail { get; set; }
+    public int ImageWidth;
+    public int ImageHeight;
+    public DateTime ImageCaptured = DateTime.UtcNow;
+    public TimeSpan? VideoDuration;
+    public bool PreviewLoaded;
+    public Task? PreviewLoadTask;
+
+    public string SearchText => $"{Text} {MediaPath} {ImageName}";
+    public string BadgeText => Kind == "Video"
+        ? Path.GetExtension(MediaPath).TrimStart('.').ToUpperInvariant()
+        : Kind == "Image" ? "IMG" : "";
+
+    public string DisplayText
+    {
+        get
+        {
+            if (Kind == "Image")
+            {
+                if (!string.IsNullOrWhiteSpace(ImageName)) return ImageName;
+                return MediaPath.Length > 0 ? Path.GetFileName(MediaPath) : "Clipboard image";
+            }
+            if (Kind == "Video") return Path.GetFileName(MediaPath);
+            return Text.Replace("\r", " ").Replace("\n", " ");
+        }
+    }
+
+    public string MetaText
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (Kind == "Image")
+            {
+                if (ImageWidth > 0 && ImageHeight > 0) parts.Add($"{ImageWidth} × {ImageHeight}");
+                if (SizeBytes > 0) parts.Add(MainWindow.FormatClipboardSize(SizeBytes));
+                parts.Add(ImageCaptured.ToLocalTime().ToString("MMM dd, HH:mm"));
+            }
+            else if (Kind == "Video")
+            {
+                string ext = Path.GetExtension(MediaPath);
+                if (ext.Length > 1) parts.Add(ext[1..].ToUpperInvariant());
+                if (SizeBytes > 0) parts.Add(MainWindow.FormatClipboardSize(SizeBytes));
+                if (VideoDuration is { } d && d > TimeSpan.Zero)
+                    parts.Add(d.TotalHours >= 1 ? d.ToString(@"hh\:mm\:ss") : d.ToString(@"mm\:ss"));
+            }
+            return string.Join("  ·  ", parts);
+        }
+    }
+
+    public string FullTooltip => (Kind is "Video" or "Image") && MediaPath.Length > 0
+        ? MediaPath
+        : Kind is "Text" or "Link" ? Text : DisplayText;
+
+    public override string ToString() => DisplayText;
+}
+
+record PinnedClipSnapshot(
+    string Kind, string Text, string MediaPath, string CachePath, string ContentKey, long SizeBytes,
+    string ImageName = "", int ImageWidth = 0, int ImageHeight = 0, DateTime ImageCaptured = default, TimeSpan? VideoDuration = null);
 
     void PollClipboard()
     {
@@ -516,7 +565,8 @@ public partial class MainWindow
                         return;
                     }
 
-                    if (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text))
+                    if (!data.GetDataPresent(DataFormats.FileDrop) &&
+                        (data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text)))
                     {
                         string text = Clipboard.GetText();
                         if (GetClipboardSequenceNumber() != sequence) continue;
@@ -534,25 +584,55 @@ public partial class MainWindow
                     {
                         System.Collections.Specialized.StringCollection files = Clipboard.GetFileDropList();
                         if (GetClipboardSequenceNumber() != sequence) continue;
+                        bool copiedVideo = false;
+                        bool copiedImage = false;
                         foreach (string path in files.Cast<string>())
                         {
-                            if (!VideoExtensions.Contains(Path.GetExtension(path))) continue;
-                            long size = 0;
-                            try { if (File.Exists(path)) size = new FileInfo(path).Length; }
-                            catch (Exception ex) { Settings.LogClipboardError("video metadata read", ex); }
-                            string fullPath = Path.GetFullPath(path);
-                            AddClip(new ClipItem
+                            string extension = Path.GetExtension(path);
+                            if (!VideoExtensions.Contains(extension) && !ImageExtensions.Contains(extension)) continue;
+                            try
                             {
-                                Kind = "Video",
-                                Text = fullPath,
-                                MediaPath = fullPath,
-                                ContentKey = "Video:" + fullPath,
-                                SizeBytes = size
-                            });
+                                string fullPath = Path.GetFullPath(path);
+                                var info = new FileInfo(fullPath);
+                                if (VideoExtensions.Contains(extension))
+                                {
+                                    string? videoPath = GetExistingVideoPath(fullPath);
+                                    if (videoPath == null) continue;
+                                    copiedVideo = true;
+                                    AddClip(new ClipItem
+                                    {
+                                        Kind = "Video",
+                                        Text = videoPath,
+                                        MediaPath = videoPath,
+                                        ContentKey = "Video:" + videoPath,
+                                        SizeBytes = info.Length
+                                    });
+                                }
+                                else
+                                {
+                                    if (!info.Exists) continue;
+                                    copiedImage = true;
+                                    (int width, int height) = ReadClipboardImageDimensions(fullPath);
+                                    DateTime captured = info.LastWriteTimeUtc;
+                                    AddClip(new ClipItem
+                                    {
+                                        Kind = "Image",
+                                        Text = fullPath,
+                                        MediaPath = fullPath,
+                                        ImageName = Path.GetFileName(fullPath),
+                                        ContentKey = "ImageFile:" + fullPath,
+                                        SizeBytes = info.Length,
+                                        ImageWidth = width,
+                                        ImageHeight = height,
+                                        ImageCaptured = captured
+                                    });
+                                }
+                            }
+                            catch (Exception ex) { Settings.LogClipboardError("media file metadata read", ex); }
                         }
                         _lastClipboardSequence = sequence;
-                        if (!seed && files.Cast<string>().Any(path => VideoExtensions.Contains(Path.GetExtension(path))))
-                            ShowBanner("Copied", 3, "Video", "📋");
+                        if (!seed && (copiedVideo || copiedImage))
+                            ShowBanner("Copied", 3, copiedVideo ? "Video" : "Image", "📋");
                         return;
                     }
 
@@ -572,10 +652,14 @@ public partial class MainWindow
                         AddClip(new ClipItem
                         {
                             Kind = "Image",
-                            Text = "Image",
+                            Text = "Clipboard image",
                             CachePath = cachePath,
                             ContentKey = "Image:" + key,
-                            SizeBytes = png.Length
+                            ImageName = $"Clipboard image {DateTime.Now:yyyy-MM-dd HH-mm-ss}",
+                            SizeBytes = png.Length,
+                            ImageWidth = image.PixelWidth,
+                            ImageHeight = image.PixelHeight,
+                            ImageCaptured = DateTime.UtcNow
                         });
                         _lastClipboardSequence = sequence;
                         if (!seed) ShowBanner("Copied", 3, "Image", "📋");
@@ -742,13 +826,28 @@ public partial class MainWindow
 
     void AddClip(ClipItem item)
     {
+        if (item.Kind == "Video")
+        {
+            string? videoPath = GetExistingVideoPath(item.MediaPath);
+            if (videoPath == null) return;
+            item.MediaPath = videoPath;
+            item.Text = videoPath;
+            item.ContentKey = "Video:" + videoPath;
+        }
         if (item.Kind == "Image" && item.Thumbnail == null)
-            item.Thumbnail = LoadClipboardImageFile(item.CachePath);
+            item.Thumbnail = item.CachePath.Length > 0 ? LoadClipboardThumbnail(item.CachePath) : null;
         ClipItem? existing = _clips.FirstOrDefault(c => c.Kind == item.Kind && c.ContentKey == item.ContentKey);
         if (existing != null)
         {
             _clips.Remove(existing);
             existing.Pinned |= item.Pinned;
+            existing.SizeBytes = item.SizeBytes;
+            existing.ImageName = item.ImageName.Length > 0 ? item.ImageName : existing.ImageName;
+            existing.ImageWidth = item.ImageWidth > 0 ? item.ImageWidth : existing.ImageWidth;
+            existing.ImageHeight = item.ImageHeight > 0 ? item.ImageHeight : existing.ImageHeight;
+            existing.ImageCaptured = item.ImageCaptured;
+            existing.VideoDuration = item.VideoDuration ?? existing.VideoDuration;
+            existing.Thumbnail ??= item.Thumbnail;
             if (item.Kind == "Image" && item.CachePath.Length > 0 && item.CachePath != existing.CachePath)
                 DeleteClipboardCacheFile(item.CachePath);
             item = existing;
@@ -762,6 +861,8 @@ public partial class MainWindow
             DeleteClipCache(oldest);
         }
         RefreshClips();
+        if ((item.Kind is "Image" or "Video") && !item.PreviewLoaded)
+            _ = WarmClipMediaAsync(item);
     }
 
     static void DeleteClipCache(ClipItem item)
@@ -773,10 +874,47 @@ public partial class MainWindow
 
     int _clipFilter;
 
-    static bool IsLink(string t) => Regex.IsMatch(t.Trim(), @"^https?://\S+$");
+    static bool IsLink(string text)
+    {
+        string value = text.Trim();
+        if (value.Length == 0 || value.Any(char.IsWhiteSpace)) return false;
+
+        bool explicitWebScheme = value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+        string candidate = explicitWebScheme ? value : "https://" + value;
+        return Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri) &&
+            (uri.Scheme is "http" or "https") &&
+            (explicitWebScheme || uri.Host.Contains('.'));
+    }
+
+    static string? GetExistingVideoPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try
+        {
+            string fullPath = Path.GetFullPath(path);
+            return VideoExtensions.Contains(Path.GetExtension(fullPath)) && File.Exists(fullPath)
+                ? fullPath
+                : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     void RefreshClips()
     {
+        bool removedPinnedVideo = false;
+        foreach (ClipItem item in _clips.Where(c => c.Kind == "Video" && GetExistingVideoPath(c.MediaPath) == null).ToList())
+        {
+            if (string.Equals(item.MediaPath, _clipVideoSourcePath, StringComparison.OrdinalIgnoreCase))
+                StopClipVideoPlayback();
+            removedPinnedVideo |= item.Pinned;
+            _clips.Remove(item);
+        }
+        if (removedPinnedVideo) SavePinned();
+
         var q = ClipSearch.Text.Trim();
         IEnumerable<ClipItem> src = _clipFilter switch
         {
@@ -789,8 +927,25 @@ public partial class MainWindow
         var list = src.Where(c => q.Length == 0 || c.SearchText.Contains(q, StringComparison.OrdinalIgnoreCase))
                       .OrderByDescending(c => c.Pinned).ToList();
         var sel = ClipList.SelectedItem as ClipItem;
+        bool selectionRemoved = sel != null && !list.Contains(sel);
+        if (_clipVideoSourcePath != null &&
+            (selectionRemoved || sel?.Kind != "Video" ||
+             !string.Equals(sel.MediaPath, _clipVideoSourcePath, StringComparison.OrdinalIgnoreCase)))
+            StopClipVideoPlayback();
+
+        _suppressClipSelection = true;
         ClipList.ItemsSource = list;
         if (sel != null && list.Contains(sel)) ClipList.SelectedItem = sel;
+        _suppressClipSelection = false;
+        if (selectionRemoved)
+        {
+            ClipDetail.Text = "";
+            ClipDetail.Visibility = Visibility.Visible;
+            ClipImageFrame.Visibility = Visibility.Collapsed;
+            ClipVideoFrame.Visibility = Visibility.Collapsed;
+            ClipImagePreview.Source = null;
+            ClipMeta.Text = "";
+        }
         ClipCount.Text = _clips.Count + " items";
         ClipEmptyText.Text = q.Length > 0 ? "No matching clipboard items" : "Clipboard history is empty";
         ClipEmptyText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -805,7 +960,9 @@ public partial class MainWindow
     static string SerializePinnedClip(ClipItem item)
     {
         if (item.Kind is "Text" or "Link") return item.Text;
-        var snapshot = new PinnedClipSnapshot(item.Kind, item.Text, item.MediaPath, item.CachePath, item.ContentKey, item.SizeBytes);
+        var snapshot = new PinnedClipSnapshot(
+            item.Kind, item.Text, item.MediaPath, item.CachePath, item.ContentKey, item.SizeBytes,
+            item.ImageName, item.ImageWidth, item.ImageHeight, item.ImageCaptured, item.VideoDuration);
         return PinnedClipPrefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(snapshot)));
     }
 
@@ -821,17 +978,93 @@ public partial class MainWindow
             string json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(value[PinnedClipPrefix.Length..]));
             PinnedClipSnapshot? data = System.Text.Json.JsonSerializer.Deserialize<PinnedClipSnapshot>(json);
             if (data == null) return null;
-            return new ClipItem
+            string storedKind = (data.Kind ?? "").Trim().ToUpperInvariant();
+            if (storedKind == "VIDEO")
+            {
+                string? videoPath = GetExistingVideoPath(data.MediaPath) ?? GetExistingVideoPath(data.Text);
+                if (videoPath == null)
+                {
+                    string legacyText = string.IsNullOrWhiteSpace(data.Text) ? data.MediaPath : data.Text;
+                    if (string.IsNullOrWhiteSpace(legacyText)) return null;
+                    if (string.Equals(legacyText, data.MediaPath, StringComparison.OrdinalIgnoreCase) &&
+                        VideoExtensions.Contains(Path.GetExtension(legacyText)))
+                        return null;
+                    string textKind = IsLink(legacyText) ? "Link" : "Text";
+                    return new ClipItem
+                    {
+                        Kind = textKind,
+                        Text = legacyText,
+                        ContentKey = textKind + ":" + legacyText,
+                        Pinned = true
+                    };
+                }
+                data = data with
+                {
+                    Kind = "Video",
+                    Text = videoPath,
+                    MediaPath = videoPath,
+                    ContentKey = "Video:" + videoPath
+                };
+            }
+            else if (storedKind == "IMAGE")
+            {
+                bool hasCachedImage = !string.IsNullOrWhiteSpace(data.CachePath) && File.Exists(data.CachePath);
+                bool hasImageFile = !string.IsNullOrWhiteSpace(data.MediaPath) &&
+                    ImageExtensions.Contains(Path.GetExtension(data.MediaPath)) && File.Exists(data.MediaPath);
+                if (!hasCachedImage && !hasImageFile)
+                {
+                    string legacyText = string.IsNullOrWhiteSpace(data.Text) ? data.MediaPath : data.Text;
+                    if (string.IsNullOrWhiteSpace(legacyText)) return null;
+                    string textKind = IsLink(legacyText) ? "Link" : "Text";
+                    return new ClipItem
+                    {
+                        Kind = textKind,
+                        Text = legacyText,
+                        ContentKey = textKind + ":" + legacyText,
+                        Pinned = true
+                    };
+                }
+                data = data with { Kind = "Image" };
+            }
+            else if (storedKind is "TEXT" or "LINK")
+            {
+                string kind = IsLink(data.Text ?? "") ? "Link" : "Text";
+                data = data with { Kind = kind };
+            }
+            else
+            {
+                string legacyText = data.Text ?? "";
+                string textKind = IsLink(legacyText) ? "Link" : "Text";
+                return new ClipItem
+                {
+                    Kind = textKind,
+                    Text = legacyText,
+                    ContentKey = textKind + ":" + legacyText,
+                    Pinned = true
+                };
+            }
+            var item = new ClipItem
             {
                 Kind = data.Kind,
-                Text = data.Text,
-                MediaPath = data.MediaPath,
-                CachePath = data.CachePath,
-                ContentKey = data.ContentKey,
+                Text = data.Text ?? "",
+                MediaPath = data.MediaPath ?? "",
+                CachePath = data.CachePath ?? "",
+                ContentKey = data.ContentKey ?? "",
                 SizeBytes = data.SizeBytes,
                 Pinned = true,
-                Thumbnail = data.Kind == "Image" ? LoadClipboardImageFile(data.CachePath) : null
+                ImageName = data.ImageName ?? "",
+                ImageWidth = data.ImageWidth,
+                ImageHeight = data.ImageHeight,
+                ImageCaptured = data.ImageCaptured == default ? DateTime.UtcNow : data.ImageCaptured,
+                VideoDuration = data.VideoDuration
             };
+            if (item.Kind == "Image" && string.IsNullOrWhiteSpace(item.ImageName))
+                item.ImageName = item.MediaPath.Length > 0
+                    ? Path.GetFileName(item.MediaPath)
+                    : $"Clipboard image {item.ImageCaptured.ToLocalTime():yyyy-MM-dd HH-mm-ss}";
+            if (item.Kind == "Image")
+                item.Thumbnail = item.CachePath.Length > 0 ? LoadClipboardThumbnail(item.CachePath) : null;
+            return item;
         }
         catch (Exception ex)
         {
@@ -840,10 +1073,30 @@ public partial class MainWindow
         }
     }
 
-    void ClipSearch_Changed(object sender, TextChangedEventArgs e) { if (IsLoaded) RefreshClips(); }
+    void ClipSearch_Changed(object sender, TextChangedEventArgs e)
+    {
+        UpdateClipSearchPlaceholder();
+        if (IsLoaded) RefreshClips();
+    }
+
+    void ClipSearch_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) => UpdateClipSearchPlaceholder();
+
+    void UpdateClipSearchPlaceholder()
+    {
+        if (ClipSearchPlaceholder == null || ClipSearch == null) return;
+        ClipSearchPlaceholder.Visibility = ClipSearch.Text.Length == 0 && !ClipSearch.IsKeyboardFocused
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
 
     async void Clip_Selected(object sender, SelectionChangedEventArgs e)
     {
+        if (_suppressClipSelection) return;
+        ClipItem? selected = ClipList.SelectedItem as ClipItem;
+        if (selected?.Kind != "Video" ||
+            !string.Equals(selected.MediaPath, _clipVideoSourcePath, StringComparison.OrdinalIgnoreCase))
+            StopClipVideoPlayback();
+
         ClipDetail.Visibility = Visibility.Visible;
         ClipImageFrame.Visibility = Visibility.Collapsed;
         ClipVideoFrame.Visibility = Visibility.Collapsed;
@@ -853,24 +1106,32 @@ public partial class MainWindow
             {
                 ClipDetail.Visibility = Visibility.Collapsed;
                 ClipImageFrame.Visibility = Visibility.Visible;
-                ClipImagePreview.Source = LoadClipboardImageFile(it.CachePath);
-                ClipMeta.Text = $"IMAGE  |  {FormatClipboardSize(it.SizeBytes)}";
+                ClipImagePreview.Source = LoadClipImageFile(it);
+                ClipMeta.Text = "IMAGE";
             }
             else if (it.Kind == "Video")
             {
                 ClipDetail.Visibility = Visibility.Collapsed;
                 ClipVideoFrame.Visibility = Visibility.Visible;
-                ClipVideoThumbnail.Source = GetMixerIcon(it.MediaPath);
-                ClipVideoName.Text = Path.GetFileName(it.MediaPath);
-                ClipVideoInfo.Text = $"{Path.GetExtension(it.MediaPath).TrimStart('.').ToUpperInvariant()}  |  {FormatClipboardSize(it.SizeBytes)}\nLoading preview…";
+                bool playerHasSource = ClipVideoPlayer.Source != null &&
+                    string.Equals(it.MediaPath, _clipVideoSourcePath, StringComparison.OrdinalIgnoreCase);
+                ClipVideoPlayer.Visibility = playerHasSource ? Visibility.Visible : Visibility.Collapsed;
+                ClipVideoThumbnail.Source = it.Thumbnail;
+                ClipVideoThumbnail.Visibility = !playerHasSource && it.Thumbnail != null ? Visibility.Visible : Visibility.Collapsed;
+                ClipVideoFallback.Visibility = !playerHasSource && it.Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
+                ClipVideoExtension.Text = it.BadgeText.Length > 0 ? it.BadgeText : "VIDEO";
                 ClipMeta.Text = "VIDEO FILE";
-                var preview = await LoadVideoPreviewAsync(it.MediaPath);
+                if (!it.PreviewLoaded)
+                    await WarmClipMediaAsync(it);
                 if (ClipList.SelectedItem != it) return;
-                if (preview.Thumbnail != null) ClipVideoThumbnail.Source = preview.Thumbnail;
-                string duration = preview.Duration is { } value && value > TimeSpan.Zero
-                    ? value.ToString(value.TotalHours >= 1 ? @"hh\:mm\:ss" : @"mm\:ss")
-                    : "Duration unavailable";
-                ClipVideoInfo.Text = $"{Path.GetExtension(it.MediaPath).TrimStart('.').ToUpperInvariant()}  |  {FormatClipboardSize(it.SizeBytes)}  |  {duration}\n{it.MediaPath}";
+                playerHasSource = ClipVideoPlayer.Source != null &&
+                    string.Equals(it.MediaPath, _clipVideoSourcePath, StringComparison.OrdinalIgnoreCase);
+                if (!playerHasSource)
+                {
+                    ClipVideoThumbnail.Source = it.Thumbnail;
+                    ClipVideoThumbnail.Visibility = it.Thumbnail != null ? Visibility.Visible : Visibility.Collapsed;
+                    ClipVideoFallback.Visibility = it.Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
+                }
             }
             else
             {
@@ -885,6 +1146,201 @@ public partial class MainWindow
             ClipMeta.Text = "";
         }
     }
+
+    void ClipVideoPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipList.SelectedItem is not ClipItem { Kind: "Video" } item) return;
+        string? path = GetExistingVideoPath(item.MediaPath);
+        if (path == null)
+        {
+            StopClipVideoPlayback();
+            ShowBanner("Video unavailable", 4, item.FullTooltip, "▶");
+            RefreshClips();
+            return;
+        }
+
+        if (!string.Equals(path, _clipVideoSourcePath, StringComparison.OrdinalIgnoreCase) ||
+            ClipVideoPlayer.Source == null)
+        {
+            StopClipVideoPlayback();
+            _clipVideoSourcePath = path;
+            _clipVideoPendingPlay = true;
+            ClipVideoPlayer.IsMuted = _clipVideoIsMuted;
+            ClipVideoPlayer.Visibility = Visibility.Visible;
+            ClipVideoThumbnail.Visibility = Visibility.Collapsed;
+            ClipVideoFallback.Visibility = Visibility.Collapsed;
+            ClipVideoPlayer.Source = new Uri(path, UriKind.Absolute);
+            ClipVideoPlayButton.Content = "Pause";
+            return;
+        }
+
+        if (_clipVideoPendingPlay)
+        {
+            _clipVideoPendingPlay = false;
+            ClipVideoPlayButton.Content = "Play";
+            return;
+        }
+
+        if (_clipVideoIsPlaying)
+        {
+            ClipVideoPlayer.Pause();
+            _clipVideoIsPlaying = false;
+            _clipVideoTimer?.Stop();
+            ClipVideoPlayButton.Content = "Play";
+            UpdateClipVideoProgress();
+        }
+        else
+        {
+            if (ClipVideoPlayer.NaturalDuration.HasTimeSpan &&
+                ClipVideoPlayer.Position >= ClipVideoPlayer.NaturalDuration.TimeSpan)
+                ClipVideoPlayer.Position = TimeSpan.Zero;
+            ClipVideoPlayer.Play();
+            _clipVideoIsPlaying = true;
+            StartClipVideoTimer();
+            ClipVideoPlayButton.Content = "Pause";
+        }
+    }
+
+    void ClipVideoRestart_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipVideoPlayer.Source == null) return;
+        try
+        {
+            ClipVideoPlayer.Stop();
+            ClipVideoPlayer.Position = TimeSpan.Zero;
+            _clipVideoPendingPlay = false;
+            _clipVideoIsPlaying = false;
+            _clipVideoTimer?.Stop();
+            ClipVideoPlayButton.Content = "Play";
+            UpdateClipVideoProgress();
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("video restart", ex);
+        }
+    }
+
+    void ClipVideoMute_Click(object sender, RoutedEventArgs e)
+    {
+        _clipVideoIsMuted = !_clipVideoIsMuted;
+        ClipVideoPlayer.IsMuted = _clipVideoIsMuted;
+        ClipVideoMuteButton.Content = _clipVideoIsMuted ? "Unmute" : "Mute";
+    }
+
+    void ClipVideoPlayer_MediaOpened(object sender, RoutedEventArgs e)
+    {
+        if (ClipVideoPlayer.NaturalDuration.HasTimeSpan)
+        {
+            _updatingClipVideoProgress = true;
+            ClipVideoProgress.Maximum = Math.Max(1, ClipVideoPlayer.NaturalDuration.TimeSpan.TotalSeconds);
+            _updatingClipVideoProgress = false;
+        }
+        if (_clipVideoPendingPlay)
+        {
+            _clipVideoPendingPlay = false;
+            ClipVideoPlayer.Play();
+            _clipVideoIsPlaying = true;
+            StartClipVideoTimer();
+            ClipVideoPlayButton.Content = "Pause";
+        }
+        UpdateClipVideoProgress();
+    }
+
+    void ClipVideoPlayer_MediaEnded(object sender, RoutedEventArgs e)
+    {
+        _clipVideoIsPlaying = false;
+        _clipVideoTimer?.Stop();
+        ClipVideoPlayButton.Content = "Replay";
+        UpdateClipVideoProgress();
+    }
+
+    void ClipVideoPlayer_MediaFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        Exception exception = e.ErrorException ?? new InvalidOperationException("The selected video could not be played.");
+        Settings.LogClipboardError("video playback", exception);
+        StopClipVideoPlayback();
+        ShowBanner("Video playback failed", 4, exception.Message, "▶");
+    }
+
+    void StartClipVideoTimer()
+    {
+        if (_clipVideoTimer == null)
+        {
+            _clipVideoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _clipVideoTimer.Tick += (_, _) => UpdateClipVideoProgress();
+        }
+        _clipVideoTimer.Start();
+    }
+
+    void UpdateClipVideoProgress()
+    {
+        if (ClipVideoPlayer.Source == null) return;
+        TimeSpan position = ClipVideoPlayer.Position;
+        TimeSpan duration = ClipVideoPlayer.NaturalDuration.HasTimeSpan
+            ? ClipVideoPlayer.NaturalDuration.TimeSpan
+            : TimeSpan.Zero;
+        if (!_clipVideoSeeking)
+        {
+            _updatingClipVideoProgress = true;
+            ClipVideoProgress.Value = Math.Clamp(position.TotalSeconds, ClipVideoProgress.Minimum, ClipVideoProgress.Maximum);
+            _updatingClipVideoProgress = false;
+        }
+        ClipVideoTime.Text = $"{FormatClipVideoTime(position)} / {FormatClipVideoTime(duration)}";
+    }
+
+    void ClipVideoProgress_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_updatingClipVideoProgress || _clipVideoSeeking || ClipVideoPlayer.Source == null) return;
+        try { ClipVideoPlayer.Position = TimeSpan.FromSeconds(ClipVideoProgress.Value); }
+        catch (Exception ex) { Settings.LogClipboardError("video seek", ex); }
+    }
+
+    void ClipVideoProgress_MouseDown(object sender, MouseButtonEventArgs e) => _clipVideoSeeking = true;
+
+    void ClipVideoProgress_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        _clipVideoSeeking = false;
+        ClipVideoProgress_Changed(ClipVideoProgress, new RoutedPropertyChangedEventArgs<double>(
+            ClipVideoProgress.Value, ClipVideoProgress.Value));
+    }
+
+    static string FormatClipVideoTime(TimeSpan time) =>
+        time.TotalHours >= 1 ? time.ToString(@"hh\:mm\:ss") : time.ToString(@"mm\:ss");
+
+    void StopClipVideoPlayback()
+    {
+        _clipVideoTimer?.Stop();
+        _clipVideoPendingPlay = false;
+        _clipVideoIsPlaying = false;
+        _clipVideoSeeking = false;
+        if (ClipVideoPlayer != null)
+        {
+            try { ClipVideoPlayer.Stop(); }
+            catch (Exception ex) { Settings.LogClipboardError("video stop", ex); }
+            try { ClipVideoPlayer.Source = null; }
+            catch (Exception ex) { Settings.LogClipboardError("video source release", ex); }
+            ClipVideoPlayer.Visibility = Visibility.Collapsed;
+        }
+        _clipVideoSourcePath = null;
+        if (ClipVideoPlayButton != null) ClipVideoPlayButton.Content = "Play";
+        if (ClipVideoProgress != null)
+        {
+            _updatingClipVideoProgress = true;
+            ClipVideoProgress.Value = 0;
+            ClipVideoProgress.Maximum = 1;
+            _updatingClipVideoProgress = false;
+        }
+        if (ClipVideoTime != null) ClipVideoTime.Text = "00:00 / 00:00";
+        if (ClipList?.SelectedItem is ClipItem { Kind: "Video" } selected)
+        {
+            ClipVideoThumbnail.Source = selected.Thumbnail;
+            ClipVideoThumbnail.Visibility = selected.Thumbnail != null ? Visibility.Visible : Visibility.Collapsed;
+            ClipVideoFallback.Visibility = selected.Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    static BitmapSource? LoadClipImageFile(ClipItem item) =>
+        LoadClipboardImageFile(item.CachePath.Length > 0 ? item.CachePath : item.MediaPath);
 
     static BitmapImage? LoadClipboardImageFile(string path)
     {
@@ -903,6 +1359,77 @@ public partial class MainWindow
         {
             Settings.LogClipboardError("image preview read", ex);
             return null;
+        }
+    }
+
+    static BitmapSource? LoadClipboardThumbnail(string path)
+    {
+        BitmapSource? shellThumbnail = Native.GetShellThumbnail(path, 192);
+        if (shellThumbnail != null) return shellThumbnail;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = 192;
+            image.UriSource = new Uri(Path.GetFullPath(path), UriKind.Absolute);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("image thumbnail read", ex);
+            return null;
+        }
+    }
+
+    static (int Width, int Height) ReadClipboardImageDimensions(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            BitmapFrame? frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames.FirstOrDefault();
+            return frame == null ? (0, 0) : (frame.PixelWidth, frame.PixelHeight);
+        }
+        catch (Exception ex)
+        {
+            Settings.LogClipboardError("image metadata read", ex);
+            return (0, 0);
+        }
+    }
+
+    Task WarmClipMediaAsync(ClipItem item)
+    {
+        if (item.PreviewLoaded) return Task.CompletedTask;
+        return item.PreviewLoadTask ??= LoadClipPreviewAsync(item);
+    }
+
+    async Task LoadClipPreviewAsync(ClipItem item)
+    {
+        ImageSource? thumbnail = item.Thumbnail;
+        TimeSpan? duration = item.VideoDuration;
+        if (item.Kind == "Video")
+        {
+            var preview = await LoadVideoPreviewAsync(item.MediaPath);
+            thumbnail ??= preview.Thumbnail;
+            duration ??= preview.Duration;
+        }
+        else if (item.Kind == "Image" && item.MediaPath.Length > 0)
+        {
+            thumbnail ??= await Task.Run(() => LoadClipboardThumbnail(item.MediaPath));
+        }
+
+        if (!_clips.Contains(item)) return;
+        item.Thumbnail = thumbnail;
+        item.VideoDuration = duration;
+        item.PreviewLoaded = true;
+        RefreshClips();
+        if (ReferenceEquals(ClipList.SelectedItem, item) && item.Kind == "Video")
+        {
+            ClipVideoThumbnail.Source = item.Thumbnail;
+            ClipVideoFallback.Visibility = item.Thumbnail == null ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -941,6 +1468,8 @@ public partial class MainWindow
             catch (Exception ex) { Settings.LogClipboardError("video thumbnail read", ex); }
         }
         catch (Exception ex) { Settings.LogClipboardError("video preview read", ex); }
+        if (thumbnail == null && File.Exists(path))
+            thumbnail = await Task.Run(() => Native.GetShellThumbnail(path, 320));
         return (thumbnail, duration);
     }
 
@@ -963,9 +1492,16 @@ public partial class MainWindow
         {
             if (it.Kind == "Image")
             {
-                BitmapImage? image = LoadClipboardImageFile(it.CachePath);
-                if (image == null) throw new FileNotFoundException("The cached clipboard image is unavailable.", it.CachePath);
-                Clipboard.SetImage(image);
+                if (it.MediaPath.Length > 0)
+                {
+                    Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { it.MediaPath });
+                }
+                else
+                {
+                    BitmapImage? image = LoadClipboardImageFile(it.CachePath);
+                    if (image == null) throw new FileNotFoundException("The cached clipboard image is unavailable.", it.CachePath);
+                    Clipboard.SetImage(image);
+                }
             }
             else if (it.Kind == "Video")
             {
@@ -992,11 +1528,13 @@ public partial class MainWindow
     void ClipDel_Click(object sender, RoutedEventArgs e)
     {
         if (ClipList.SelectedItem is not ClipItem it) return;
+        StopClipVideoPlayback();
         _clips.Remove(it); DeleteClipCache(it); SavePinned(); RefreshClips();
     }
 
     void ClipClear_Click(object sender, RoutedEventArgs e)
     {
+        StopClipVideoPlayback();
         foreach (ClipItem item in _clips.Where(c => !c.Pinned).ToList())
         {
             _clips.Remove(item);

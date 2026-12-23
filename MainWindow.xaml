@@ -575,7 +575,7 @@
 							<ColumnDefinition Width="1.15*"/>
 							<ColumnDefinition Width="1*"/>
 						</Grid.ColumnDefinitions>
-						<Border Grid.Column="0" Style="{StaticResource Card}">
+						<Border Grid.Column="0" Style="{StaticResource Card}" Padding="16" Margin="6">
 							<Grid>
 								<Grid.RowDefinitions>
 									<RowDefinition Height="Auto"/>
@@ -589,18 +589,22 @@
 									<Button Style="{StaticResource Pill}" Content="Images" Tag="3" Click="ClipFilter_Click"/>
 									<Button Style="{StaticResource Pill}" Content="Videos" Tag="4" Click="ClipFilter_Click"/>
 								</StackPanel>
-								<TextBox x:Name="ClipSearch" Grid.Row="1" TextChanged="ClipSearch_Changed" Margin="0,2,0,6" ToolTip="Search clipboard history"/>
+								<Grid Grid.Row="1" Margin="0,2,0,6">
+									<TextBox x:Name="ClipSearch" TextChanged="ClipSearch_Changed" GotKeyboardFocus="ClipSearch_FocusChanged" LostKeyboardFocus="ClipSearch_FocusChanged" ToolTip="Search clipboard history"/>
+									<TextBlock x:Name="ClipSearchPlaceholder" Text="Search clipboard..." Foreground="#8C8E9A" Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+								</Grid>
 								<Grid Grid.Row="2">
-									<ListBox x:Name="ClipList" SelectionChanged="Clip_Selected" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+									<ListBox x:Name="ClipList" SelectionChanged="Clip_Selected" Background="Transparent"
+										ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
 										<ListBox.ItemTemplate>
 											<DataTemplate>
-												<Grid Margin="3,3">
+												<Grid Margin="3,6" ToolTip="{Binding FullTooltip}">
 													<Grid.ColumnDefinitions>
-														<ColumnDefinition Width="20"/>
-													<ColumnDefinition Width="38"/>
+														<ColumnDefinition Width="Auto"/>
+														<ColumnDefinition Width="Auto"/>
 														<ColumnDefinition Width="*"/>
 													</Grid.ColumnDefinitions>
-													<TextBlock Text="&#xE718;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+													<TextBlock Text="&#xE718;" FontFamily="Segoe MDL2 Assets" FontSize="13" Width="16" Margin="0,0,4,0" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
 														<TextBlock.RenderTransform><RotateTransform Angle="270"/></TextBlock.RenderTransform>
 														<TextBlock.Style>
 															<Style TargetType="TextBlock">
@@ -613,20 +617,53 @@
 															</Style>
 														</TextBlock.Style>
 													</TextBlock>
-													<Border Grid.Column="1" Width="34" Height="28" Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+													<Border Grid.Column="1" Width="34" Height="28" Margin="0,0,5,0" Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Center">
 														<Border.Style>
 															<Style TargetType="Border">
-																<Setter Property="Visibility" Value="Visible"/>
+												<Setter Property="Visibility" Value="Collapsed"/>
 																<Style.Triggers>
-																	<DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
-																		<Setter Property="Visibility" Value="Collapsed"/>
-																	</DataTrigger>
+													<DataTrigger Binding="{Binding Kind}" Value="Image">
+														<Setter Property="Visibility" Value="Visible"/>
+													</DataTrigger>
+													<DataTrigger Binding="{Binding Kind}" Value="Video">
+														<Setter Property="Visibility" Value="Visible"/>
+													</DataTrigger>
 																</Style.Triggers>
 															</Style>
 														</Border.Style>
-														<Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+														<Grid>
+															<Image Source="{Binding Thumbnail}" Stretch="UniformToFill">
+																<Image.Style>
+																	<Style TargetType="Image">
+																		<Setter Property="Visibility" Value="Visible"/>
+																		<Style.Triggers>
+																			<DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+																				<Setter Property="Visibility" Value="Collapsed"/>
+																			</DataTrigger>
+																		</Style.Triggers>
+																	</Style>
+																</Image.Style>
+															</Image>
+															<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+																<StackPanel.Style>
+																	<Style TargetType="StackPanel">
+																		<Setter Property="Visibility" Value="Collapsed"/>
+																		<Style.Triggers>
+																			<DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+																				<Setter Property="Visibility" Value="Visible"/>
+																			</DataTrigger>
+																		</Style.Triggers>
+																	</Style>
+																</StackPanel.Style>
+																<TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="12" HorizontalAlignment="Center"/>
+																<TextBlock Text="{Binding BadgeText}" FontSize="8" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+															</StackPanel>
+														</Grid>
 													</Border>
-													<TextBlock Grid.Column="2" Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+													<StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="0">
+														<TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding FullTooltip}"/>
+														<TextBlock Text="{Binding MetaText}" Foreground="#8C8E9A" FontSize="10" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+													</StackPanel>
 												</Grid>
 											</DataTemplate>
 										</ListBox.ItemTemplate>
@@ -635,7 +672,7 @@
 								</Grid>
 							</Grid>
 						</Border>
-						<Border Grid.Column="1" Style="{StaticResource Card}">
+						<Border Grid.Column="1" Style="{StaticResource Card}" Padding="16" Margin="6">
 							<Grid>
 								<Grid.RowDefinitions>
 									<RowDefinition Height="Auto"/>
@@ -647,29 +684,63 @@
 									<TextBlock x:Name="ClipCount" Style="{StaticResource Cap}" HorizontalAlignment="Right"/>
 								</Grid>
 								<Grid Grid.Row="1">
-									<TextBox x:Name="ClipDetail" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" FontSize="14"/>
+									<TextBox x:Name="ClipDetail" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Background="Transparent" FontSize="14"/>
 									<Border x:Name="ClipImageFrame" Visibility="Collapsed" Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="12" Padding="8">
-										<Image x:Name="ClipImagePreview" Stretch="Uniform"/>
+										<Grid Background="#050507" ClipToBounds="True">
+											<Image x:Name="ClipImagePreview" Stretch="Uniform" ClipToBounds="True"/>
+										</Grid>
 									</Border>
 									<Border x:Name="ClipVideoFrame" Visibility="Collapsed" Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="12" Padding="12">
 										<Grid>
 											<Grid.RowDefinitions>
 												<RowDefinition Height="*"/>
 												<RowDefinition Height="Auto"/>
-												<RowDefinition Height="Auto"/>
 											</Grid.RowDefinitions>
-											<Image x:Name="ClipVideoThumbnail" Width="80" Height="80" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-											<TextBlock x:Name="ClipVideoName" Grid.Row="1" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,2"/>
-											<TextBlock x:Name="ClipVideoInfo" Grid.Row="2" Foreground="#A1A1AA" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"/>
+											<Grid Grid.Row="0" Width="240" Height="150" Background="#050507" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center">
+												<Image x:Name="ClipVideoThumbnail" Stretch="Uniform"/>
+												<StackPanel x:Name="ClipVideoFallback" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+													<TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="34" HorizontalAlignment="Center"/>
+													<TextBlock x:Name="ClipVideoExtension" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+												</StackPanel>
+												<MediaElement x:Name="ClipVideoPlayer" LoadedBehavior="Manual" UnloadedBehavior="Stop" Stretch="Uniform" Visibility="Collapsed"
+													MediaOpened="ClipVideoPlayer_MediaOpened" MediaEnded="ClipVideoPlayer_MediaEnded" MediaFailed="ClipVideoPlayer_MediaFailed"/>
+											</Grid>
+										<Grid Grid.Row="1" Margin="0,4,0,0">
+												<Grid.RowDefinitions>
+													<RowDefinition Height="Auto"/>
+													<RowDefinition Height="Auto"/>
+												</Grid.RowDefinitions>
+												<Grid.ColumnDefinitions>
+													<ColumnDefinition Width="*"/>
+													<ColumnDefinition Width="Auto"/>
+												</Grid.ColumnDefinitions>
+												<StackPanel Orientation="Horizontal">
+													<Button x:Name="ClipVideoPlayButton" Style="{StaticResource Pill}" Content="Play" Click="ClipVideoPlayPause_Click" Margin="0,0,5,4" Padding="8,4"/>
+													<Button Style="{StaticResource Pill}" Content="Restart" Click="ClipVideoRestart_Click" Margin="0,0,5,4" Padding="8,4"/>
+													<Button x:Name="ClipVideoMuteButton" Style="{StaticResource Pill}" Content="Mute" Click="ClipVideoMute_Click" Margin="0,0,0,4" Padding="8,4"/>
+												</StackPanel>
+												<TextBlock x:Name="ClipVideoTime" Grid.Column="1" Text="00:00 / 00:00" Foreground="#A1A1AA" FontSize="11" VerticalAlignment="Center" Margin="4,0,0,4"/>
+												<Slider x:Name="ClipVideoProgress" Grid.Row="1" Grid.ColumnSpan="2" Minimum="0" Maximum="1" ValueChanged="ClipVideoProgress_Changed"
+													PreviewMouseLeftButtonDown="ClipVideoProgress_MouseDown" PreviewMouseLeftButtonUp="ClipVideoProgress_MouseUp"
+													IsMoveToPointEnabled="True" Height="18" Margin="0,0,0,2"/>
+											</Grid>
 										</Grid>
 									</Border>
 								</Grid>
-								<WrapPanel Grid.Row="2" Margin="0,6,0,0">
-									<Button Style="{StaticResource Pill}" Content="Copy" Click="ClipCopy_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Pin / Unpin" Click="ClipPin_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Delete" Click="ClipDel_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Clear unpinned" Click="ClipClear_Click"/>
-								</WrapPanel>
+								<Grid Grid.Row="2" Margin="0,14,0,0">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="*"/>
+									</Grid.ColumnDefinitions>
+									<Grid.RowDefinitions>
+										<RowDefinition Height="Auto"/>
+										<RowDefinition Height="Auto"/>
+									</Grid.RowDefinitions>
+									<Button Grid.Row="0" Grid.Column="0" Style="{StaticResource Pill}" Content="Copy" Click="ClipCopy_Click" Margin="3" Padding="6,5" HorizontalAlignment="Stretch"/>
+									<Button Grid.Row="0" Grid.Column="1" Style="{StaticResource Pill}" Content="Pin / Unpin" Click="ClipPin_Click" Margin="3" Padding="6,5" HorizontalAlignment="Stretch"/>
+									<Button Grid.Row="1" Grid.Column="0" Style="{StaticResource Pill}" Content="Delete" Click="ClipDel_Click" Margin="3" Padding="6,5" HorizontalAlignment="Stretch"/>
+									<Button Grid.Row="1" Grid.Column="1" Style="{StaticResource Pill}" Content="Clear unpinned" Click="ClipClear_Click" Margin="3" Padding="6,5" HorizontalAlignment="Stretch"/>
+								</Grid>
 							</Grid>
 						</Border>
 					</Grid>

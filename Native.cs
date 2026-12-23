@@ -33,6 +33,56 @@ public static class Native
 
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+
+    // ---------- Shell thumbnail provider (IShellItemImageFactory) for files ----------
+    [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx, cy; }
+
+    [Flags]
+    public enum SIIGBF : uint
+    {
+        ResizeToFit = 0,
+        BiggerSizeOk = 0x1,
+        IconOnly = 0x4,
+        ThumbnailOnly = 0x8,
+        InCacheOnly = 0x10,
+        CropToFit = 0x20
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("BCC18B7E-BA16-442F-8180-F59C9B1C457D")]
+    public interface IShellItemImageFactory
+    {
+        int GetImage(ref SIZE size, SIIGBF flags, out IntPtr phbm);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppv);
+
+    public static BitmapSource? GetShellThumbnail(string path, int maxPixel = 192)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            int hr = SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out var unk);
+            if (hr < 0 || unk == IntPtr.Zero) return null;
+            try
+            {
+                var factory = (IShellItemImageFactory)Marshal.GetTypedObjectForIUnknown(unk, typeof(IShellItemImageFactory));
+                var size = new SIZE { cx = maxPixel, cy = maxPixel };
+                hr = factory.GetImage(ref size, SIIGBF.ResizeToFit, out var hbmp);
+                if (hr < 0 || hbmp == IntPtr.Zero) return null;
+                try
+                {
+                    var src = Imaging.CreateBitmapSourceFromHBitmap(hbmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    src.Freeze();
+                    return src;
+                }
+                finally { DeleteObject(hbmp); }
+            }
+            finally { Marshal.Release(unk); }
+        }
+        catch { return null; }
+    }
+
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);

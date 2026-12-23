@@ -60,6 +60,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        StopClipVideoPlayback();
         FlushNotesSave();
         DetachClipboardListener();
         base.OnClosed(e);
@@ -117,12 +118,21 @@ public partial class MainWindow : Window
         _st.Theme = Math.Clamp(_st.Theme, 0, Themes.Length - 1);
         if (_st.NotchStyle is not ("Notch" or "Island" or "Line"))
             _st.NotchStyle = "Notch";
+        bool pinnedClipsChanged = false;
         foreach (var p in _st.Pinned)
         {
             ClipItem? item = RestorePinnedClip(p);
-            if (item != null) _clips.Add(item);
+            if (item != null)
+            {
+                _clips.Add(item);
+                pinnedClipsChanged |= !string.Equals(p, SerializePinnedClip(item), StringComparison.Ordinal);
+                if (item.Kind is "Image" or "Video") _ = WarmClipMediaAsync(item);
+            }
+            else pinnedClipsChanged = true;
         }
+        if (pinnedClipsChanged) SavePinned();
         RefreshClips();
+        UpdateClipSearchPlaceholder();
         QueueClipboardCapture(seed: true);
         RefreshLaunch();
         RefreshEvents();
@@ -393,6 +403,7 @@ public partial class MainWindow : Window
 
     void Expand(bool open)
     {
+        if (!open) StopClipVideoPlayback();
         _open = open;
         var dur = AnimationDuration;
         IEasingFunction ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -505,6 +516,7 @@ public partial class MainWindow : Window
 
     void ShowTab(int i)
     {
+        if (i != 1) StopClipVideoPlayback();
         _cur = i;
         string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock" };
         HeaderTitleText.Text = titles[i];
