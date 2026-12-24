@@ -229,7 +229,6 @@ public partial class MainWindow : Window
         await RefreshMedia();
         if (_tick % 2 == 0) ScanDownloads();
         if (_open && (_cur == 0 || _cur == 8)) PollVolume();
-        if (_cur == 6) UpdateWorld();
         if (_cur == 10) UpdateWorldClockPage();
         if (_open && _cur == 5 && _tick % 2 == 0) await PingOnce();
         if (_bannerTitle != null && DateTime.Now > _bannerUntil) { _bannerIcon = _bannerTitle = _bannerSub = null; }
@@ -570,7 +569,6 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => _ = InitBrightness()));
         if (i == 6)
         {
-            UpdateWorld();
             if (!_weatherLoaded && !_weatherLoading && !string.IsNullOrWhiteSpace(_st.City)) _ = LoadWeather();
         }
         if (i == 9)

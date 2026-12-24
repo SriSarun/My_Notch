@@ -3479,29 +3479,89 @@ record PinnedClipSnapshot(
     }
 
     // =====================================================
-    // Weather, world clock, Bluetooth battery
+    // Weather (Open-Meteo, 7-day, atomic cache + offline fallback)
     // =====================================================
     bool _weatherLoaded, _weatherLoading;
     int _weatherRequestId, _weatherView;
     WeatherSnapshot? _weatherSnapshot;
+    static readonly string WeatherCachePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "weather-cache.json");
+    static readonly System.Text.Json.JsonSerializerOptions WeatherJsonOptions = new() { WriteIndented = true };
 
-    sealed record WeatherHour(DateTime Time, double TemperatureC, int Code);
-    sealed record WeatherDay(DateTime Date, double LowC, double HighC, int Code, string Sunrise, string Sunset);
+    sealed record WeatherHour(DateTime Time, double TemperatureC, int Code, int PrecipChance = -1);
+    sealed record WeatherDay(DateTime Date, double LowC, double HighC, int Code, string Sunrise, string Sunset, int PrecipChance, double UvIndexMax = -1);
     sealed record WeatherSnapshot(
         string City, double TemperatureC, double FeelsLikeC, double Humidity, double WindKmh,
         int Code, bool IsDay, double TodayHighC, double TodayLowC, DateTime Updated,
-        IReadOnlyList<WeatherHour> Hours, IReadOnlyList<WeatherDay> Days);
+        IReadOnlyList<WeatherHour> Hours, IReadOnlyList<WeatherDay> Days,
+        double UvIndexMax = -1, double PressureHpa = -1);
+    bool _weatherFromCache;
+
+    void SaveWeatherCache(WeatherSnapshot snapshot)
+    {
+        string? temporaryPath = null;
+        try
+        {
+            string directory = Path.GetDirectoryName(WeatherCachePath)!;
+            Directory.CreateDirectory(directory);
+            temporaryPath = Path.Combine(directory, $"weather-cache.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, System.Text.Json.JsonSerializer.Serialize(snapshot, WeatherJsonOptions));
+            if (File.Exists(WeatherCachePath)) File.Replace(temporaryPath, WeatherCachePath, null);
+            else File.Move(temporaryPath, WeatherCachePath);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Debug.WriteLine($"Weather cache save failed: {ex.Message}");
+        }
+        finally
+        {
+            if (temporaryPath != null) try { File.Delete(temporaryPath); } catch { }
+        }
+    }
+
+    WeatherSnapshot? LoadWeatherCache(string city)
+    {
+        try
+        {
+            if (!File.Exists(WeatherCachePath)) return null;
+            WeatherSnapshot? cached = System.Text.Json.JsonSerializer.Deserialize<WeatherSnapshot>(File.ReadAllText(WeatherCachePath), WeatherJsonOptions);
+            if (cached == null) return null;
+            if (!string.Equals(cached.City, city, StringComparison.OrdinalIgnoreCase)) return null;
+            var hours = cached.Hours ?? Array.Empty<WeatherHour>();
+            var days = cached.Days ?? Array.Empty<WeatherDay>();
+            if (hours.Count == 0 || days.Count == 0) return null;
+            return cached with { Hours = hours, Days = days };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Debug.WriteLine($"Weather cache load failed: {ex.Message}");
+            return null;
+        }
+    }
 
     void WeatherGo_Click(object sender, RoutedEventArgs e)
     {
-        _st.City = CityBox.Text.Trim();
+        ApplyWeatherCity(CityBox.Text.Trim());
+    }
+
+    void ApplyWeatherCity(string city)
+    {
+        if (string.IsNullOrWhiteSpace(city)) return;
+        city = city.Trim();
+        _st.City = city;
+        // Update recent list (most recent first, max 6, unique).
+        _st.WeatherRecentCities.RemoveAll(c => c.Equals(city, StringComparison.OrdinalIgnoreCase));
+        _st.WeatherRecentCities.Insert(0, city);
+        if (_st.WeatherRecentCities.Count > 6) _st.WeatherRecentCities.RemoveRange(6, _st.WeatherRecentCities.Count - 6);
         _st.Save();
-        WeatherCityName.Text = string.IsNullOrWhiteSpace(_st.City) ? "Choose a city" : _st.City;
+        WeatherCityName.Text = city;
         CityBox.Visibility = Visibility.Collapsed;
         WeatherGoBtn.Visibility = Visibility.Collapsed;
         WeatherChangeCityBtn.Visibility = Visibility.Visible;
+        WeatherCityChipsPanel.Visibility = Visibility.Collapsed;
         _weatherLoaded = false;
         _weatherSnapshot = null;
+        _weatherFromCache = false;
         _ = LoadWeather();
     }
 
@@ -3511,8 +3571,67 @@ record PinnedClipSnapshot(
         CityBox.Visibility = Visibility.Visible;
         WeatherGoBtn.Visibility = Visibility.Visible;
         WeatherChangeCityBtn.Visibility = Visibility.Collapsed;
+        RebuildWeatherCityChips();
+        WeatherCityChipsPanel.Visibility = Visibility.Visible;
         CityBox.Focus();
         CityBox.SelectAll();
+    }
+
+    void RebuildWeatherCityChips()
+    {
+        WeatherCityChipsPanel.Children.Clear();
+        var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddChip(string label, string city, bool pinned)
+        {
+            if (string.IsNullOrWhiteSpace(city) || !shown.Add(city)) return;
+            bool isCurrent = city.Equals(_st.City, StringComparison.OrdinalIgnoreCase);
+            var chip = new Button
+            {
+                Content = pinned ? $"📌 {label}" : label,
+                Tag = city,
+                Style = (Style)FindResource("Pill"),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 5, 4),
+                FontSize = 11,
+                Background = isCurrent ? Br("#343640") : Br("#1A1B22"),
+                ToolTip = pinned ? $"Pinned city: {city}" : $"Recent city: {city}"
+            };
+            chip.Click += WeatherCityChip_Click;
+            chip.MouseRightButtonUp += WeatherCityChip_PinToggle;
+            WeatherCityChipsPanel.Children.Add(chip);
+        }
+
+        // Pinned first (Palampiddi always offered; keep the user's current city pinned too if it's Palampiddy).
+        foreach (string pinnedCity in _st.WeatherPinnedCities) AddChip(pinnedCity, pinnedCity, pinned: true);
+        if (!string.IsNullOrWhiteSpace(_st.City) && _st.City.Contains("palampid", StringComparison.OrdinalIgnoreCase))
+            AddChip(_st.City, _st.City, pinned: true);
+        foreach (string recentCity in _st.WeatherRecentCities) AddChip(recentCity, recentCity, pinned: false);
+        if (WeatherCityChipsPanel.Children.Count == 0)
+            WeatherCityChipsPanel.Children.Add(new TextBlock
+            {
+                Text = "No recent cities yet — right-click a chip to pin.",
+                FontSize = 11,
+                Foreground = Br("#8C8E9A"),
+                Margin = new Thickness(2, 3, 0, 0)
+            });
+    }
+
+    void WeatherCityChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string city })
+            ApplyWeatherCity(city);
+    }
+
+    void WeatherCityChip_PinToggle(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Button { Tag: string city }) return;
+        e.Handled = true;
+        int idx = _st.WeatherPinnedCities.FindIndex(c => c.Equals(city, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) _st.WeatherPinnedCities.RemoveAt(idx);
+        else _st.WeatherPinnedCities.Insert(0, city);
+        _st.Save();
+        RebuildWeatherCityChips();
     }
 
     void WeatherRefresh_Click(object sender, RoutedEventArgs e)
@@ -3613,6 +3732,15 @@ record PinnedClipSnapshot(
             return;
         }
 
+        // Offline fallback: show the last atomically cached snapshot for this city immediately.
+        if (_weatherSnapshot == null && LoadWeatherCache(city) is { } cached)
+        {
+            _weatherSnapshot = cached;
+            _weatherLoaded = true;
+            _weatherFromCache = true;
+            RenderWeather();
+        }
+
         WeatherCityName.Text = city;
         WeatherUpdatedText.Text = "Updating live forecast...";
         HomeWeatherCity.Text = city;
@@ -3648,7 +3776,7 @@ record PinnedClipSnapshot(
             double lat = r.GetProperty("latitude").GetDouble(), lon = r.GetProperty("longitude").GetDouble();
             string name = r.GetProperty("name").GetString() ?? city;
             var url = FormattableString.Invariant(
-                $"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset&forecast_days=5&timezone=auto");
+                $"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day,pressure_msl&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,weather_code,sunrise,sunset,precipitation_probability_max,uv_index_max&forecast_days=7&timezone=auto");
             var w = await Http.GetStringAsync(url);
             using var wd = JsonDocument.Parse(w);
             if (requestId != _weatherRequestId) return;
@@ -3659,9 +3787,12 @@ record PinnedClipSnapshot(
             var hourlyTimes = hourly.GetProperty("time").EnumerateArray().Select(ParseWeatherTime).ToArray();
             var hourlyTemps = hourly.GetProperty("temperature_2m").EnumerateArray().Select(x => x.GetDouble()).ToArray();
             var hourlyCodes = hourly.GetProperty("weather_code").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+            int[] hourlyPrecip = hourly.TryGetProperty("precipitation_probability", out var hourlyPrecipElement)
+                ? hourlyPrecipElement.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? (int)Math.Round(x.GetDouble()) : -1).ToArray()
+                : Array.Empty<int>();
             int hourCount = Math.Min(hourlyTimes.Length, Math.Min(hourlyTemps.Length, hourlyCodes.Length));
             var hours = Enumerable.Range(0, hourCount)
-                .Select(i => new WeatherHour(hourlyTimes[i], hourlyTemps[i], hourlyCodes[i])).ToArray();
+                .Select(i => new WeatherHour(hourlyTimes[i], hourlyTemps[i], hourlyCodes[i], i < hourlyPrecip.Length ? hourlyPrecip[i] : -1)).ToArray();
 
             var dailyTimes = daily.GetProperty("time").EnumerateArray().Select(ParseWeatherTime).ToArray();
             var dailyLows = daily.GetProperty("temperature_2m_min").EnumerateArray().Select(x => x.GetDouble()).ToArray();
@@ -3669,9 +3800,17 @@ record PinnedClipSnapshot(
             var dailyCodes = daily.GetProperty("weather_code").EnumerateArray().Select(x => x.GetInt32()).ToArray();
             var sunrises = daily.GetProperty("sunrise").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
             var sunsets = daily.GetProperty("sunset").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+            int[] precipChances = daily.TryGetProperty("precipitation_probability_max", out var precipElement)
+                ? precipElement.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? (int)Math.Round(x.GetDouble()) : -1).ToArray()
+                : Array.Empty<int>();
+            double[] uvIndexes = daily.TryGetProperty("uv_index_max", out var uvElement)
+                ? uvElement.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetDouble() : -1).ToArray()
+                : Array.Empty<double>();
             int dayCount = new[] { dailyTimes.Length, dailyLows.Length, dailyHighs.Length, dailyCodes.Length, sunrises.Length, sunsets.Length }.Min();
             var days = Enumerable.Range(0, dayCount)
-                .Select(i => new WeatherDay(dailyTimes[i], dailyLows[i], dailyHighs[i], dailyCodes[i], sunrises[i], sunsets[i]))
+                .Select(i => new WeatherDay(dailyTimes[i], dailyLows[i], dailyHighs[i], dailyCodes[i], sunrises[i], sunsets[i],
+                    i < precipChances.Length ? precipChances[i] : -1,
+                    i < uvIndexes.Length ? uvIndexes[i] : -1))
                 .ToArray();
 
             int currentCode = cur.GetProperty("weather_code").GetInt32();
@@ -3687,15 +3826,28 @@ record PinnedClipSnapshot(
                 daily.GetProperty("temperature_2m_min")[0].GetDouble(),
                 ParseWeatherTime(cur.GetProperty("time")),
                 hours,
-                days);
+                days,
+                days.Length > 0 ? days[0].UvIndexMax : -1,
+                cur.TryGetProperty("pressure_msl", out var pressureElement) && pressureElement.ValueKind == JsonValueKind.Number ? pressureElement.GetDouble() : -1);
             WeatherCityName.Text = name;
             _weatherLoaded = true;
+            _weatherFromCache = false;
+            SaveWeatherCache(_weatherSnapshot);
             RenderWeather();
         }
         catch
         {
             if (requestId != _weatherRequestId) return;
             _weatherLoaded = false;
+            // Offline fallback: keep showing cached data if we have it for this city.
+            if (LoadWeatherCache(city) is { } offlineCached)
+            {
+                _weatherSnapshot = offlineCached;
+                _weatherLoaded = true;
+                _weatherFromCache = true;
+                RenderWeather();
+                return;
+            }
             _weatherSnapshot = null;
             WeatherConditionText.Text = "Could not load weather";
             WeatherCurrentTemp.Text = "--°";
@@ -3722,43 +3874,149 @@ record PinnedClipSnapshot(
         WeatherCurrentTemp.Text = FormatTemperature(weather.TemperatureC);
         WeatherConditionText.Text = WeatherName(weather.Code);
         WeatherRangeText.Text = $"H {FormatTemperature(weather.TodayHighC)} · L {FormatTemperature(weather.TodayLowC)}";
-        WeatherUpdatedText.Text = $"Updated {weather.Updated:HH:mm}\nWeather data by Open-Meteo";
+        WeatherUpdatedText.Text = _weatherFromCache
+            ? $"Offline · cached {weather.Updated:HH:mm}\nWeather data by Open-Meteo"
+            : $"Updated {weather.Updated:HH:mm}\nWeather data by Open-Meteo";
+        WeatherCacheStatusText.Text = _weatherFromCache
+            ? $"⚠ Offline — showing cached data from {weather.Updated.ToString("d MMM", CultureInfo.InvariantCulture)} {weather.Updated:HH:mm}"
+            : "";
+        WeatherCacheStatusText.Visibility = _weatherFromCache ? Visibility.Visible : Visibility.Collapsed;
         HomeWeatherIcon.Text = WeatherGlyph(weather.Code, weather.IsDay);
         HomeWeatherCity.Text = weather.City;
         HomeWeatherCondition.Text = WeatherName(weather.Code);
         HomeWeatherTemp.Text = FormatTemperature(weather.TemperatureC);
         HomeWeatherRange.Text = $"H {FormatTemperature(weather.TodayHighC)} · L {FormatTemperature(weather.TodayLowC)}";
-        WeatherDetailsText.Text =
-            $"Feels like {FormatTemperature(weather.FeelsLikeC)}  ·  Humidity {weather.Humidity:0}%\n" +
-            $"Wind {weather.WindKmh:0.#} km/h\n" +
-            $"Sunrise {weather.Days.FirstOrDefault()?.Sunrise.Split('T').LastOrDefault()}  ·  " +
-            $"Sunset {weather.Days.FirstOrDefault()?.Sunset.Split('T').LastOrDefault()}";
 
-        HourlyWeatherPanel.Children.Clear();
+        // Hourly window from "now" onward.
         int start = weather.Hours.ToList().FindIndex(h => h.Time >= weather.Updated);
         if (start < 0) start = 0;
-        for (int i = start; i < Math.Min(weather.Hours.Count, start + 6); i++)
+        var upcomingHours = weather.Hours.Skip(start).Take(6).ToList();
+
+        // ---- Rain alerts (>= 80% precipitation probability) ----
+        WeatherHour? rainyHour = upcomingHours.FirstOrDefault(h => h.PrecipChance >= 80);
+        WeatherDay? rainyDay = weather.Days.Skip(1).FirstOrDefault(d => d.PrecipChance >= 80);
+        if (rainyHour != null || rainyDay != null)
         {
-            var hour = weather.Hours[i];
-            AddWeatherCard(HourlyWeatherPanel, i == start ? "Now" : hour.Time.ToString("HH:mm"),
-                WeatherGlyph(hour.Code), FormatTemperature(hour.TemperatureC));
+            var parts = new List<string>();
+            if (rainyHour != null)
+                parts.Add($"Rain likely around {rainyHour.Time:HH:mm} ({rainyHour.PrecipChance}%)");
+            if (rainyDay != null)
+                parts.Add($"{rainyDay.Date:ddd} up to {rainyDay.PrecipChance}%");
+            string line = "☔ " + string.Join("  ·  ", parts);
+            WeatherRainAlertText.Text = line;
+            WeatherRainAlertBar.Visibility = Visibility.Visible;
+            string badge = rainyHour != null ? $"☔ {rainyHour.PrecipChance}% rain" : $"☔ {rainyDay!.PrecipChance}% rain";
+            WeatherRainBadgeText.Text = badge;
+            WeatherRainBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            WeatherRainAlertBar.Visibility = Visibility.Collapsed;
+            WeatherRainBadge.Visibility = Visibility.Collapsed;
         }
 
+        // ---- Hourly cards with precipitation % ----
+        HourlyWeatherPanel.Children.Clear();
+        for (int i = 0; i < upcomingHours.Count; i++)
+        {
+            var hour = upcomingHours[i];
+            AddWeatherCard(HourlyWeatherPanel, i == 0 ? "Now" : hour.Time.ToString("HH:mm"),
+                WeatherGlyph(hour.Code), FormatTemperature(hour.TemperatureC),
+                tertiary: hour.PrecipChance >= 0 ? $"💧{hour.PrecipChance}%" : null);
+        }
+
+        // ---- 7-day cards ----
         FiveDayWeatherPanel.Children.Clear();
-        for (int i = 0; i < Math.Min(weather.Days.Count, 5); i++)
+        for (int i = 0; i < Math.Min(weather.Days.Count, 7); i++)
         {
             var day = weather.Days[i];
             AddWeatherCard(FiveDayWeatherPanel, i == 0 ? "Today" : day.Date.ToString("ddd"),
-                WeatherGlyph(day.Code), FormatTemperature(day.HighC), FormatTemperature(day.LowC));
+                WeatherGlyph(day.Code), FormatTemperature(day.HighC), FormatTemperature(day.LowC),
+                day.PrecipChance >= 0 ? $"💧{day.PrecipChance}%" : null);
+        }
+
+        RenderWeatherDetails(weather);
+    }
+
+    void RenderWeatherDetails(WeatherSnapshot weather)
+    {
+        WeatherDetailsTiles.Children.Clear();
+        string? firstDaySunrise = weather.Days.FirstOrDefault()?.Sunrise.Split('T').LastOrDefault();
+        string? firstDaySunset = weather.Days.FirstOrDefault()?.Sunset.Split('T').LastOrDefault();
+
+        AddWeatherTile("FEELS LIKE", FormatTemperature(weather.FeelsLikeC));
+        AddWeatherTile("HUMIDITY", $"{weather.Humidity:0}%");
+        AddWeatherTile("WIND", $"{weather.WindKmh:0.#} km/h");
+        AddWeatherTile("SUNRISE", firstDaySunrise ?? "--");
+        AddWeatherTile("SUNSET", firstDaySunset ?? "--");
+        if (weather.UvIndexMax >= 0)
+            AddWeatherTile("UV INDEX", $"{weather.UvIndexMax:0.#}");
+        if (weather.PressureHpa > 0)
+            AddWeatherTile("PRESSURE", $"{weather.PressureHpa:0} hPa");
+        if (weather.UvIndexMax < 0 && weather.PressureHpa <= 0)
+            AddWeatherTile("PRECIP", weather.Days.FirstOrDefault() is { PrecipChance: >= 0 } d0 ? $"{d0.PrecipChance}%" : "--");
+
+        // Daylight progress bar between today's sunrise and sunset.
+        WeatherSunriseText.Text = $"Sunrise {firstDaySunrise ?? "--"}";
+        WeatherSunsetText.Text = $"Sunset {firstDaySunset ?? "--"}";
+        if (DateTime.TryParse(weather.Days.FirstOrDefault()?.Sunrise, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime sunrise) &&
+            DateTime.TryParse(weather.Days.FirstOrDefault()?.Sunset, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime sunset) &&
+            sunset > sunrise)
+        {
+            DateTime now = DateTime.Now;
+            double fraction = Math.Clamp((now - sunrise).TotalMinutes / (sunset - sunrise).TotalMinutes, 0, 1);
+            WeatherDaylightCaption.Text = now < sunrise ? "Daylight · before sunrise" : now > sunset ? "Daylight · after sunset" : $"Daylight · {Math.Round(fraction * 100):0}% elapsed";
+            _weatherDaylightFraction = fraction;
+            UpdateWeatherDaylightFill();
+        }
+        else
+        {
+            WeatherDaylightCaption.Text = "Daylight";
+            _weatherDaylightFraction = 0;
+            UpdateWeatherDaylightFill();
         }
     }
 
-    static void AddWeatherCard(Panel panel, string label, string icon, string primary, string? secondary = null)
+    double _weatherDaylightFraction;
+
+    void UpdateWeatherDaylightFill()
+    {
+        if (WeatherDaylightFill?.Parent is not FrameworkElement track) return;
+        WeatherDaylightFill.Width = Math.Max(0, track.ActualWidth * _weatherDaylightFraction);
+    }
+
+    void WeatherDaylightTrack_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateWeatherDaylightFill();
+
+    void AddWeatherTile(string caption, string value)
+    {
+        var stack = new StackPanel { Margin = new Thickness(3) };
+        stack.Children.Add(new TextBlock { Text = caption, FontSize = 9.5, Foreground = Br("#8C8E9A") });
+        stack.Children.Add(new TextBlock
+        {
+            Text = value,
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        WeatherDetailsTiles.Children.Add(new Border
+        {
+            Background = Br("#111216"),
+            BorderBrush = Br("#1E2026"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(8, 6, 8, 6),
+            Margin = new Thickness(2),
+            Child = stack
+        });
+    }
+
+    static void AddWeatherCard(Panel panel, string label, string icon, string primary, string? secondary = null, string? tertiary = null)
     {
         var card = new StackPanel
         {
-            Width = secondary == null ? 48 : 56,
-            Margin = new Thickness(2, 0, 2, 0),
+            Width = tertiary == null && secondary == null ? 50 : 52,
+            Margin = new Thickness(2, 2, 2, 2),
             HorizontalAlignment = HorizontalAlignment.Center
         };
         card.Children.Add(new TextBlock
@@ -3791,14 +4049,17 @@ record PinnedClipSnapshot(
                 Foreground = Br("#8C8E9A"),
                 HorizontalAlignment = HorizontalAlignment.Center
             });
+        if (tertiary != null)
+            card.Children.Add(new TextBlock
+            {
+                Text = tertiary,
+                FontSize = 10,
+                Foreground = Br("#6E93C8"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 1, 0, 0)
+            });
         panel.Children.Add(card);
     }
-
-    static readonly (string Name, string Id)[] Zones =
-    {
-        ("New York", "Eastern Standard Time"), ("London", "GMT Standard Time"), ("Dubai", "Arabian Standard Time"),
-        ("India", "India Standard Time"), ("Singapore", "Singapore Standard Time"), ("Tokyo", "Tokyo Standard Time")
-    };
 
     static readonly (string City, string Country, string ZoneId, string Keywords)[] CuratedWorldCities =
     {
@@ -3872,22 +4133,6 @@ record PinnedClipSnapshot(
         ("Bogotá", "Colombia", "SA Pacific Standard Time", "Bogota South America"),
         ("Lima", "Peru", "SA Pacific Standard Time", "South America")
     };
-
-    void UpdateWorld()
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"{"Local",-11}{DateTime.Now:HH:mm}");
-        foreach (var (n, id) in Zones)
-        {
-            try
-            {
-                var tz = TimeZoneInfo.FindSystemTimeZoneById(id);
-                sb.AppendLine($"{n,-11}{TimeZoneInfo.ConvertTime(DateTime.Now, tz):HH:mm}");
-            }
-            catch { }
-        }
-        WorldText.Text = sb.ToString();
-    }
 
     static string CleanTimeZoneName(TimeZoneInfo zone)
     {
@@ -5668,13 +5913,5 @@ record PinnedClipSnapshot(
             BuildAlarmRows();
         }
         UpdateAlarmAudio();
-    }
-    async void BtRefresh_Click(object sender, RoutedEventArgs e)
-    {
-        BtText.Text = "Reading...";
-        var o = await Ps("Get-PnpDevice -Class Bluetooth -PresentOnly | ForEach-Object { $p = Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue; if ($p -and $p.Data) { $_.FriendlyName + '|' + $p.Data } }");
-        var lines = o.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                     .Select(l => l.Split('|')).Where(a => a.Length == 2).Select(a => $"{a[0]}: {a[1]}%").ToList();
-        BtText.Text = lines.Count > 0 ? string.Join("\n", lines) : "No device reports battery level";
     }
 }

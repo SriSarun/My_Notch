@@ -59,6 +59,8 @@ public class Settings
     public double? NotchTop { get; set; }
     public string City { get; set; } = "";
     public bool WeatherFahrenheit { get; set; }
+    public List<string> WeatherRecentCities { get; set; } = new();
+    public List<string> WeatherPinnedCities { get; set; } = new() { "Palampiddi" };
     public List<string> WorldClockIds { get; set; } = new() { "Eastern Standard Time", "GMT Standard Time" };
     public List<WorldClockCity> WorldClockCities { get; set; } = new();
     public string WorldClockReferenceLabel { get; set; } = "";
@@ -103,6 +105,12 @@ public class Settings
             settings.HolidayAlertSlotsMinutes ??= new List<int>();
             settings.CurrencyRates ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             settings.UnitRecents ??= new List<UnitConversionRecent>();
+            settings.WeatherRecentCities ??= new List<string>();
+            settings.WeatherPinnedCities ??= new List<string>();
+            if (settings.WeatherPinnedCities.Count == 0)
+                settings.WeatherPinnedCities.Add("Palampiddi");
+            settings.WeatherRecentCities.RemoveAll(string.IsNullOrWhiteSpace);
+            settings.WeatherPinnedCities.RemoveAll(string.IsNullOrWhiteSpace);
             settings.WorldClockIds ??= new List<string>();
             settings.WorldClockCities ??= new List<WorldClockCity>();
             return settings;
