@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "setup": "integrated",
+  "languages": [
+    "C#"
+  ],
+  "stacks": [
+    ".NET"
+  ],
+  "markers": [
+    "MyNotch.csproj"
+  ],
+  "createdAt": "2026-12-23T13:45:28.249Z",
+  "tool": "xgrok"
+}

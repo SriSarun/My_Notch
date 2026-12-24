@@ -50,6 +50,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _alarmAudio.MediaOpened += AlarmAudio_MediaOpened;
+        _alarmAudio.MediaEnded += AlarmAudio_MediaEnded;
+        _alarmAudio.MediaFailed += AlarmAudio_MediaFailed;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -60,6 +63,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        StopAlarmAudio(closePlayer: true);
         StopClipVideoPlayback();
         FlushNotesSave();
         DetachClipboardListener();
@@ -220,6 +224,7 @@ public partial class MainWindow : Window
         CheckFullscreen();
         TimerTick();
         CheckEvents();
+        CheckAlarms();
         PollClipboard();
         await RefreshMedia();
         if (_tick % 2 == 0) ScanDownloads();
@@ -381,11 +386,13 @@ public partial class MainWindow : Window
         }), DispatcherPriority.Background);
     }
 
+    bool IsAnyClockComboOpen => ClockCityCombo?.IsDropDownOpen == true || ClockCompareFromCombo?.IsDropDownOpen == true || ClockCompareToCombo?.IsDropDownOpen == true;
+
     void Notch_MouseLeave(object sender, MouseEventArgs e)
     {
         if (_positionGestureActive) return;
         _openedByHover = false;
-        if (_pinned || _busy || Notch.IsKeyboardFocusWithin) return;
+        if (_pinned || _busy || IsAnyClockComboOpen || Notch.IsKeyboardFocusWithin) return;
         Expand(false);
     }
 
@@ -393,7 +400,7 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (!Notch.IsMouseOver && !Notch.IsKeyboardFocusWithin && !_pinned && !_busy) Expand(false);
+            if (!Notch.IsMouseOver && !IsAnyClockComboOpen && !Notch.IsKeyboardFocusWithin && !_pinned && !_busy) Expand(false);
         }), DispatcherPriority.Background);
     }
 
@@ -432,6 +439,13 @@ public partial class MainWindow : Window
         Eyes.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 0 : 1, dur));
         StatusBar.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 0 : 1, dur));
         Pane.IsHitTestVisible = open;
+        // Keep collapsed-only chrome out of the expanded card (no toast/status/eye overlay flicker).
+        if (open)
+        {
+            SetVisible(StatusBar, false);
+            SetVisible(Eyes, false);
+            SetVisible(MinimalIndicator, false);
+        }
         UpdateNotchGeometry();
         if (open && _cur == 0) _ = InitBrightness();
     }
@@ -464,18 +478,16 @@ public partial class MainWindow : Window
         {
             _statusKey = key;
             StatusIcon.Text = icon;
-            StatusIcon.Visibility = string.IsNullOrEmpty(icon) ? Visibility.Collapsed : Visibility.Visible;
+            SetVisible(StatusIcon, !string.IsNullOrEmpty(icon));
             StatusTitle.Text = title;
-            StatusSeparator.Visibility = string.IsNullOrEmpty(sub) ? Visibility.Collapsed : Visibility.Visible;
+            SetVisible(StatusSeparator, !string.IsNullOrEmpty(sub));
             StatusSub.Text = sub;
-            StatusSub.Visibility = string.IsNullOrEmpty(sub) ? Visibility.Collapsed : Visibility.Visible;
+            SetVisible(StatusSub, !string.IsNullOrEmpty(sub));
         }
-        bool hasToast = !string.IsNullOrEmpty(title);
-        Eyes.Visibility = hasToast || !_st.EyesEnabled || _st.VisibilityMode == "Minimal"
-            ? Visibility.Collapsed : Visibility.Visible;
-        StatusBar.Visibility = hasToast ? Visibility.Visible : Visibility.Collapsed;
-        MinimalIndicator.Visibility = !hasToast && _st.VisibilityMode == "Minimal"
-            ? Visibility.Visible : Visibility.Collapsed;
+        bool hasToast = !string.IsNullOrEmpty(title) && !_open;
+        SetVisible(Eyes, !hasToast && _st.EyesEnabled && _st.VisibilityMode != "Minimal");
+        SetVisible(StatusBar, hasToast);
+        SetVisible(MinimalIndicator, !hasToast && _st.VisibilityMode == "Minimal");
 
         if (!_open && Math.Abs(CollapsedWidth - _lastW) > 1)
         {
@@ -495,6 +507,13 @@ public partial class MainWindow : Window
         _bannerSub = subtitle;
         _bannerUntil = DateTime.Now.AddSeconds(seconds);
         RefreshCollapsed();
+    }
+
+    // Only writes Visibility when it actually changes, avoiding redundant layout/compositor work.
+    static void SetVisible(UIElement element, bool visible)
+    {
+        Visibility target = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (element.Visibility != target) element.Visibility = target;
     }
 
     // ---------- Tabs ----------
@@ -677,11 +696,8 @@ public partial class MainWindow : Window
         HeaderSubText.Text = $"{DateTime.Now:dddd, d MMM}  ·  {DateTime.Now:HH:mm}";
         if (IsLoaded && ClockLocalTimeText != null)
         {
-            ClockLocalTimeText.Text = DateTime.Now.ToString("HH:mm");
-            ClockLocalDateText.Text = DateTime.Now.ToString("dddd, d MMMM yyyy");
-            var localZone = TimeZoneInfo.Local;
-            var offset = localZone.GetUtcOffset(DateTime.Now);
-            ClockLocalZoneText.Text = $"{localZone.StandardName}  ·  UTC{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}";
+            // Change-only text updates; no card rebuild or Visibility toggles here (prevents flicker).
+            UpdateLocalTimeCard(DateTimeOffset.Now);
         }
         if (GetSystemPowerStatus(out var s))
         {

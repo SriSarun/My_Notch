@@ -55,3 +55,10 @@ C:\Users\SRISAR~1\AppData\Local\Temp\MyNotchPinPreviewBuild\MyNotch.deps.json
 C:\Users\SRISAR~1\AppData\Local\Temp\MyNotchPinPreviewBuild\MyNotch.runtimeconfig.json
 C:\Users\SRISAR~1\AppData\Local\Temp\MyNotchPinPreviewBuild\MyNotch.dll
 C:\Users\SRISAR~1\AppData\Local\Temp\MyNotchPinPreviewBuild\MyNotch.pdb
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.exe
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.deps.json
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.runtimeconfig.json
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.pdb
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\Microsoft.Windows.SDK.NET.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\WinRT.Runtime.dll

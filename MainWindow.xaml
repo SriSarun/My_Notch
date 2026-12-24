@@ -27,6 +27,27 @@
 			<Setter Property="BorderThickness" Value="0"/>
 			<Setter Property="FontSize" Value="14"/>
 		</Style>
+		<Style TargetType="ToolTip">
+			<Setter Property="Foreground" Value="#E6E7EE"/>
+			<Setter Property="Background" Value="#1E2026"/>
+			<Setter Property="BorderBrush" Value="#2A2C34"/>
+			<Setter Property="BorderThickness" Value="1"/>
+			<Setter Property="Padding" Value="8,5"/>
+			<Setter Property="FontSize" Value="12"/>
+			<Setter Property="FontFamily" Value="Segoe UI"/>
+			<Setter Property="HasDropShadow" Value="False"/>
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="ToolTip">
+						<Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+								BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+								Padding="{TemplateBinding Padding}">
+							<ContentPresenter/>
+						</Border>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
 		<Style x:Key="Card" TargetType="Border">
 			<Setter Property="Background" Value="#0D0E11"/>
 			<Setter Property="BorderBrush" Value="#1E2026"/>
@@ -34,6 +55,8 @@
 			<Setter Property="CornerRadius" Value="18"/>
 			<Setter Property="Padding" Value="12"/>
 			<Setter Property="Margin" Value="4"/>
+			<Setter Property="SnapsToDevicePixels" Value="True"/>
+			<Setter Property="UseLayoutRounding" Value="True"/>
 		</Style>
 		<Style x:Key="Pill" TargetType="Button">
 			<Setter Property="Foreground" Value="#E6E7EE"/>
@@ -315,11 +338,57 @@
 				</Setter.Value>
 			</Setter>
 		</Style>
+		<Style x:Key="CompactComboBox" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+			<Setter Property="MinWidth" Value="64"/>
+			<Setter Property="Padding" Value="8,0,6,0"/>
+			<Setter Property="FontSize" Value="13"/>
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="ComboBox">
+						<Grid>
+							<ToggleButton x:Name="DropDownToggle" Focusable="False" ClickMode="Press"
+										  IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+								<ToggleButton.Template>
+									<ControlTemplate TargetType="ToggleButton">
+										<Border Background="{Binding Background, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+												BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+												BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+												CornerRadius="8">
+											<Grid>
+												<ContentPresenter Margin="{Binding Padding, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}" VerticalAlignment="Center"
+														HorizontalAlignment="Left"
+														Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+														ContentTemplate="{Binding SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+														TextElement.Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"/>
+												<Path Data="M 0 0 L 4 4 L 8 0 Z" Fill="#A3A5B1"
+													  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"/>
+											</Grid>
+										</Border>
+									</ControlTemplate>
+								</ToggleButton.Template>
+							</ToggleButton>
+							<Popup x:Name="PART_Popup" Placement="Bottom"
+								   IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
+								   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
+								   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
+								<Border Background="#1A1B22" BorderBrush="#34353D" BorderThickness="1"
+										CornerRadius="8" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+									<ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True"
+												VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+										<ItemsPresenter/>
+									</ScrollViewer>
+								</Border>
+							</Popup>
+						</Grid>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
 		<Style TargetType="ComboBoxItem">
 			<Setter Property="Foreground" Value="White"/>
 			<Setter Property="Background" Value="#1A1B22"/>
 			<Setter Property="Padding" Value="8,5"/>
-			<Setter Property="FontSize" Value="14"/>
+			<Setter Property="FontSize" Value="13"/>
 			<Setter Property="Template">
 				<Setter.Value>
 					<ControlTemplate TargetType="ComboBoxItem">
@@ -333,6 +402,103 @@
 							</Trigger>
 							<Trigger Property="IsSelected" Value="True">
 								<Setter TargetName="ItemBorder" Property="Background" Value="#3A3B44"/>
+							</Trigger>
+						</ControlTemplate.Triggers>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
+		<Style x:Key="SearchableComboBox" TargetType="ComboBox">
+			<Setter Property="Foreground" Value="White"/>
+			<Setter Property="Background" Value="#1A1B22"/>
+			<Setter Property="BorderBrush" Value="#2A2B34"/>
+			<Setter Property="BorderThickness" Value="1"/>
+			<Setter Property="Padding" Value="8,0"/>
+			<Setter Property="FontSize" Value="12.5"/>
+			<Setter Property="IsEditable" Value="True"/>
+			<Setter Property="IsTextSearchEnabled" Value="False"/>
+			<Setter Property="StaysOpenOnEdit" Value="True"/>
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="ComboBox">
+						<Grid>
+							<ToggleButton x:Name="DropDownToggle" Focusable="False" ClickMode="Press"
+										  IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+								<ToggleButton.Template>
+									<ControlTemplate TargetType="ToggleButton">
+										<Border x:Name="ToggleBorder"
+												Background="{Binding Background, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+												BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+												BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType={x:Type ComboBox}}}"
+												CornerRadius="8">
+											<Grid>
+												<Path Data="M 0 0 L 4 4 L 8 0 Z" Fill="#A3A5B1"
+													  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
+											</Grid>
+										</Border>
+										<ControlTemplate.Triggers>
+											<Trigger Property="IsMouseOver" Value="True">
+												<Setter TargetName="ToggleBorder" Property="BorderBrush" Value="#3A3D49"/>
+											</Trigger>
+										</ControlTemplate.Triggers>
+									</ControlTemplate>
+								</ToggleButton.Template>
+							</ToggleButton>
+							<TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+									   Foreground="#8C8E9A" Margin="9,0,0,0"
+									   VerticalAlignment="Center" HorizontalAlignment="Left"
+									   IsHitTestVisible="False"/>
+							<TextBlock x:Name="PlaceholderText" Text="{TemplateBinding Tag}"
+									   Foreground="#8C8E9A" FontSize="{TemplateBinding FontSize}"
+									   Margin="25,0,26,0" VerticalAlignment="Center"
+									   TextTrimming="CharacterEllipsis" IsHitTestVisible="False"
+									   Visibility="Collapsed"/>
+							<TextBox x:Name="PART_EditableTextBox"
+									 Margin="24,0,24,0" VerticalAlignment="Center"
+									 VerticalContentAlignment="Center"
+									 Foreground="{TemplateBinding Foreground}"
+									 CaretBrush="White"
+									 SelectionBrush="#3B82F6"
+									 SelectionOpacity="0.45"
+									 Background="Transparent"
+									 BorderThickness="0"
+									 Padding="0"
+									 FontSize="{TemplateBinding FontSize}"
+									 FontFamily="{TemplateBinding FontFamily}"
+									 IsReadOnly="{Binding IsReadOnly, RelativeSource={RelativeSource TemplatedParent}}"
+									 Focusable="True">
+								<TextBox.Template>
+									<ControlTemplate TargetType="TextBox">
+										<ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+													  HorizontalScrollBarVisibility="Hidden"
+													  VerticalScrollBarVisibility="Hidden"
+													  VerticalAlignment="Center"/>
+									</ControlTemplate>
+								</TextBox.Template>
+							</TextBox>
+							<Popup x:Name="PART_Popup" Placement="Bottom"
+								   IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
+								   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
+								   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
+								<Border Background="#1A1B22" BorderBrush="#34353D" BorderThickness="1"
+										CornerRadius="8" Padding="2"
+										MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+									<ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True"
+												  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+										<ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+									</ScrollViewer>
+								</Border>
+							</Popup>
+						</Grid>
+						<ControlTemplate.Triggers>
+							<Trigger Property="Text" Value="">
+								<Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible"/>
+							</Trigger>
+							<Trigger Property="Text" Value="{x:Null}">
+								<Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible"/>
+							</Trigger>
+							<Trigger Property="IsKeyboardFocusWithin" Value="True">
+								<Setter Property="BorderBrush" Value="#4A4D5A"/>
 							</Trigger>
 						</ControlTemplate.Triggers>
 					</ControlTemplate>
@@ -1365,34 +1531,144 @@
 							<ColumnDefinition Width="1*"/>
 							<ColumnDefinition Width="1.45*"/>
 						</Grid.ColumnDefinitions>
-						<Border Grid.Column="0" Style="{StaticResource Card}" Padding="18">
+						<Border Grid.Column="0" Style="{StaticResource Card}" Padding="18" SnapsToDevicePixels="True" UseLayoutRounding="True">
 							<StackPanel VerticalAlignment="Center">
 								<TextBlock Text="LOCAL TIME" Style="{StaticResource Cap}" Margin="0,0,0,8"/>
-								<TextBlock x:Name="ClockLocalTimeText" Text="--:--" FontSize="43" FontWeight="Bold" Foreground="#FFFFFF"/>
-								<TextBlock x:Name="ClockLocalDateText" Text="Loading date..." FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,6,0,2"/>
-								<TextBlock x:Name="ClockLocalZoneText" Text="" FontSize="14" Foreground="#8C8E9A" TextWrapping="Wrap" Margin="0,2,0,0"/>
+								<TextBlock x:Name="ClockLocalTimeText" Text="--:--" FontSize="43" FontWeight="Bold" Foreground="#FFFFFF" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"/>
+								<TextBlock x:Name="ClockLocalDateText" Text="Loading date..." FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,6,0,2" TextOptions.TextFormattingMode="Display"/>
+								<TextBlock x:Name="ClockLocalZoneText" Text="" FontSize="14" Foreground="#8C8E9A" TextWrapping="Wrap" Margin="0,2,0,0" TextOptions.TextFormattingMode="Display"/>
 							</StackPanel>
 						</Border>
-						<Border Grid.Column="1" Style="{StaticResource Card}" Padding="14">
+						<Border x:Name="ClockWorldCard" Grid.Column="1" Style="{StaticResource Card}" Padding="14">
 							<Grid>
 								<Grid.RowDefinitions>
 									<RowDefinition Height="Auto"/>
 									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="Auto"/>
 									<RowDefinition Height="*"/>
 								</Grid.RowDefinitions>
-								<TextBlock Text="WORLD CLOCKS" Style="{StaticResource Cap}" Margin="0,0,0,8"/>
-								<Grid Grid.Row="1" Margin="0,0,0,8">
+								<Grid Margin="0,0,0,8">
 									<Grid.ColumnDefinitions>
 										<ColumnDefinition Width="*"/>
 										<ColumnDefinition Width="Auto"/>
 									</Grid.ColumnDefinitions>
-									<ComboBox x:Name="ClockCityCombo" Height="30" VerticalAlignment="Center"/>
-									<Button Grid.Column="1" Style="{StaticResource Pill}" Content="+ Add city"
-											Click="ClockAddCity_Click" Padding="10,6" Margin="6,0,0,0"/>
+									<TextBlock x:Name="ClockSectionTitle" Text="WORLD CLOCKS" Style="{StaticResource Cap}" VerticalAlignment="Center"/>
+									<StackPanel Grid.Column="1" Orientation="Horizontal">
+										<Button x:Name="ClockClocksButton" Style="{StaticResource Pill}" Content="Clocks" Click="ClockShowClocks_Click" Padding="8,4" Margin="2,0"/>
+										<Button x:Name="ClockCompareButton" Style="{StaticResource Pill}" Content="Compare" Click="ClockShowCompare_Click" Padding="8,4" Margin="2,0"/>
+										<Button x:Name="ClockAlarmsButton" Style="{StaticResource Pill}" Content="Alarms" Click="ClockShowAlarms_Click" Padding="8,4" Margin="2,0"/>
+										<Button x:Name="ClockFormatButton" Style="{StaticResource Pill}" Content="12h" Click="ClockFormat_Click" Padding="7,4" Margin="2,0" ToolTip="Switch clock time format"/>
+									</StackPanel>
 								</Grid>
-								<ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+								<Grid x:Name="ClockCitySelector" Grid.Row="1" Margin="0,0,0,8">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="Auto"/>
+									</Grid.ColumnDefinitions>
+									<ComboBox x:Name="ClockCityCombo" Style="{StaticResource SearchableComboBox}"
+											  Height="30" MaxDropDownHeight="145" VerticalAlignment="Center"
+											  TextSearch.TextPath="Label"
+											  ToolTip="Type to search a city, country, or time zone"
+											  DropDownOpened="ClockCityCombo_DropDownOpened"
+											  DropDownClosed="ClockCityCombo_DropDownClosed"
+											  SelectionChanged="ClockCityCombo_SelectionChanged"
+											  TextBoxBase.TextChanged="ClockCityCombo_TextChanged"
+											  PreviewKeyDown="ClockCityCombo_PreviewKeyDown"
+											  GotKeyboardFocus="ClockSearchCombo_GotKeyboardFocus"
+											  PreviewMouseLeftButtonDown="ClockSearchCombo_PreviewMouseLeftButtonDown"
+											  LostKeyboardFocus="ClockCityCombo_LostKeyboardFocus">
+										<ComboBox.ItemTemplate>
+											<DataTemplate>
+												<TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ToolTipText}"/>
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+									<Button x:Name="ClockAddCityButton" Grid.Column="1" Style="{StaticResource Pill}"
+											Content="+ Add city" Height="30" Click="ClockAddCity_Click" Padding="10,0" Margin="6,0,0,0"
+											VerticalAlignment="Center"
+											ToolTip="Add city to World Clocks"/>
+								</Grid>
+								<Grid x:Name="ClockComparePanel" Grid.Row="2" Margin="0,0,0,7">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="*"/>
+									</Grid.ColumnDefinitions>
+									<ComboBox x:Name="ClockCompareFromCombo" Style="{StaticResource SearchableComboBox}"
+											  Height="30" MaxDropDownHeight="145" VerticalAlignment="Center" Margin="0,0,6,0"
+											  TextSearch.TextPath="Label"
+											  ToolTip="Select first city or country"
+											  DropDownOpened="ClockCompareFromCombo_DropDownOpened"
+											  DropDownClosed="ClockCompareFromCombo_DropDownClosed"
+											  SelectionChanged="ClockCompareFromCombo_SelectionChanged"
+											  TextBoxBase.TextChanged="ClockCompareFromCombo_TextChanged"
+											  PreviewKeyDown="ClockCompareFromCombo_PreviewKeyDown"
+											  GotKeyboardFocus="ClockSearchCombo_GotKeyboardFocus"
+											  PreviewMouseLeftButtonDown="ClockSearchCombo_PreviewMouseLeftButtonDown"
+											  LostKeyboardFocus="ClockCompareFromCombo_LostKeyboardFocus">
+										<ComboBox.ItemTemplate>
+											<DataTemplate>
+												<TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ToolTipText}"/>
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+									<ComboBox x:Name="ClockCompareToCombo" Grid.Column="1" Style="{StaticResource SearchableComboBox}"
+											  Height="30" MaxDropDownHeight="145" VerticalAlignment="Center"
+											  TextSearch.TextPath="Label"
+											  ToolTip="Select second city or country"
+											  DropDownOpened="ClockCompareToCombo_DropDownOpened"
+											  DropDownClosed="ClockCompareToCombo_DropDownClosed"
+											  SelectionChanged="ClockCompareToCombo_SelectionChanged"
+											  TextBoxBase.TextChanged="ClockCompareToCombo_TextChanged"
+											  PreviewKeyDown="ClockCompareToCombo_PreviewKeyDown"
+											  GotKeyboardFocus="ClockSearchCombo_GotKeyboardFocus"
+											  PreviewMouseLeftButtonDown="ClockSearchCombo_PreviewMouseLeftButtonDown"
+											  LostKeyboardFocus="ClockCompareToCombo_LostKeyboardFocus">
+										<ComboBox.ItemTemplate>
+											<DataTemplate>
+												<TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ToolTipText}"/>
+											</DataTemplate>
+										</ComboBox.ItemTemplate>
+									</ComboBox>
+								</Grid>
+								<ScrollViewer x:Name="ClockClocksView" Grid.Row="3" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
 									<StackPanel x:Name="WorldClockList"/>
 								</ScrollViewer>
+								<Grid x:Name="ClockAlarmsView" Grid.Row="3" Visibility="Collapsed">
+									<Grid.RowDefinitions>
+										<RowDefinition Height="Auto"/>
+										<RowDefinition Height="Auto"/>
+										<RowDefinition Height="Auto"/>
+										<RowDefinition Height="*"/>
+									</Grid.RowDefinitions>
+									<Grid Margin="0,0,0,5">
+										<Grid.ColumnDefinitions>
+											<ColumnDefinition Width="Auto"/>
+											<ColumnDefinition Width="Auto"/>
+											<ColumnDefinition Width="*"/>
+											<ColumnDefinition Width="Auto"/>
+										</Grid.ColumnDefinitions>
+										<TextBox x:Name="AlarmTimeInput" Text="7:00" Width="62" Height="30" MaxLength="5" ToolTip="Alarm time"
+												 PreviewTextInput="AlarmTimeInput_PreviewTextInput" PreviewKeyDown="AlarmTimeInput_PreviewKeyDown"/>
+										<ComboBox x:Name="AlarmAmPmCombo" Grid.Column="1" Style="{StaticResource CompactComboBox}" Width="66" Height="30" Margin="5,0,0,0" SelectedIndex="1" ToolTip="AM / PM">
+											<ComboBoxItem Content="AM"/>
+											<ComboBoxItem Content="PM"/>
+										</ComboBox>
+										<TextBox x:Name="AlarmLabelInput" Grid.Column="2" Text="Alarm" Height="30" Margin="6,0" ToolTip="Alarm label"/>
+										<Button Grid.Column="3" Style="{StaticResource Pill}" Content="+ Add" Click="AlarmAdd_Click" Padding="9,5" Margin="0"/>
+									</Grid>
+									<Grid Grid.Row="1" Margin="0,0,0,7">
+										<Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+										<ComboBox x:Name="ClockRingtoneCombo" Height="29" MaxDropDownHeight="115" ToolTip="Ringtone for new alarms">
+											<ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" TextWrapping="Wrap"/></DataTemplate></ComboBox.ItemTemplate>
+										</ComboBox>
+										<Button Grid.Column="1" Style="{StaticResource Pill}" Content="Browse..." Click="BrowseRingtone_Click" Padding="8,5" Margin="5,0,0,0"/>
+										<Button Grid.Column="2" Style="{StaticResource Pill}" Content="Test" Click="TestRingtone_Click" Padding="8,5" Margin="5,0,0,0"/>
+									</Grid>
+									<TextBlock Grid.Row="2" Text="Sound can be enabled per alarm." Foreground="#8C8E9A" FontSize="11" Margin="2,0,0,5"/>
+									<ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+										<StackPanel x:Name="AlarmList"/>
+									</ScrollViewer>
+								</Grid>
 							</Grid>
 						</Border>
 					</Grid>

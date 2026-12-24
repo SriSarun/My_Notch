@@ -27,6 +27,25 @@ public sealed class UnitConversionRecent
     public string Result { get; set; } = "";
 }
 
+public sealed class WorldClockCity
+{
+    public string Label { get; set; } = "";
+    public string TimeZoneId { get; set; } = "";
+    public override string ToString() => Label;
+}
+
+public sealed class AlarmEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Time { get; set; } = "07:00";
+    public string Label { get; set; } = "Alarm";
+    public bool Enabled { get; set; } = true;
+    public bool SoundEnabled { get; set; } = true;
+    public string Ringtone { get; set; } = "Chime";
+    public DateTime? LastFiredLocalDate { get; set; }
+    public DateTime? SnoozeUntilLocal { get; set; }
+}
+
 public class Settings
 {
     public int Theme { get; set; } = 0;
@@ -41,6 +60,10 @@ public class Settings
     public string City { get; set; } = "";
     public bool WeatherFahrenheit { get; set; }
     public List<string> WorldClockIds { get; set; } = new() { "Eastern Standard Time", "GMT Standard Time" };
+    public List<WorldClockCity> WorldClockCities { get; set; } = new();
+    public string WorldClockReferenceLabel { get; set; } = "";
+    public string WorldClockReferenceTimeZoneId { get; set; } = "";
+    public bool ClockUse24Hour { get; set; }
     public bool Invisible { get; set; }
     public string Notes { get; set; } = "";
     public bool Startup { get; set; }
@@ -80,6 +103,8 @@ public class Settings
             settings.HolidayAlertSlotsMinutes ??= new List<int>();
             settings.CurrencyRates ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             settings.UnitRecents ??= new List<UnitConversionRecent>();
+            settings.WorldClockIds ??= new List<string>();
+            settings.WorldClockCities ??= new List<WorldClockCity>();
             return settings;
         }
         catch (FileNotFoundException)

@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+publish/
+*.zip
+
+# IDE
+.vs/
+.vscode/
+
+# Local machine-specific backups
+*-WIN-*.cs
+*-WIN-*.xaml
+
+# Secrets / local env
+.env
+.env.local
+
+# OS
+Thumbs.db
+.DS_Store

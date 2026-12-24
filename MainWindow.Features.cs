@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Numerics;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Windows.Data;
 
 namespace MyNotch;
 
@@ -2611,7 +2612,49 @@ record PinnedClipSnapshot(
     int _convRequestId;
     readonly List<UnitConversionRecent> _unitRecents = new();
     readonly List<UnitConversionRecent> _unitSearchHistory = new();
-    readonly Dictionary<string, (TextBlock Time, TextBlock Offset)> _worldClockLabels = new(StringComparer.OrdinalIgnoreCase);
+    sealed record WorldClockChoice(string Label, string TimeZoneId, string SearchText, string ToolTipText, string CityName = "")
+    {
+        public override string ToString() => Label;
+    }
+    sealed record RingtoneChoice(string Label, string Source)
+    {
+        public override string ToString() => Label;
+    }
+    readonly List<WorldClockChoice> _worldClockChoices = new();
+    readonly List<WorldClockChoice> _worldClockReferences = new();
+    readonly Dictionary<string, (string ZoneId, TextBlock Time, TextBlock ZoneText, Border RefBadge, StackPanel InfoPanel)> _worldClockLabels = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, (string ZoneId, TextBlock Time, TextBlock ZoneText, StackPanel InfoPanel)> _compareLabels = new(StringComparer.OrdinalIgnoreCase);
+    readonly List<AlarmEntry> _alarms = new();
+    readonly HashSet<string> _ringingAlarms = new(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> _failedRingtoneAlarmIds = new(StringComparer.OrdinalIgnoreCase);
+    readonly MediaPlayer _alarmAudio = new();
+    string? _playingAlarmId;
+    string? _playingRingtoneSource;
+    bool _alarmRingtoneTestActive;
+    DispatcherTimer? _alarmAudioTestTimer;
+    static readonly string AlarmsFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "alarms.json");
+    static readonly string CustomRingtonesFilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "ringtones.json");
+    static readonly string CustomRingtonesDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "ringtones");
+    static readonly System.Text.Json.JsonSerializerOptions AlarmJsonOptions = new() { WriteIndented = true };
+    readonly List<CustomRingtoneEntry> _customRingtones = new();
+    bool _alarmAmPmComboInitialized;
+    ListCollectionView? _clockCityView;
+    ListCollectionView? _clockCompareFromView;
+    ListCollectionView? _clockCompareToView;
+    WorldClockChoice? _compareFromChoice;
+    WorldClockChoice? _compareToChoice;
+    bool _updatingClockSearch;
+    bool _skipNextClockTextSelectAll;
+    const string BrowseRingtoneSource = "__browse__";
+    public sealed class CustomRingtoneEntry
+    {
+        public string Label { get; set; } = "";
+        public string Path { get; set; } = "";
+    }
+    static readonly RingtoneChoice[] BuiltInRingtones =
+    {
+        new("Chime", "Chime"), new("Digital", "Digital"), new("Gentle Bell", "Gentle Bell")
+    };
 
     void InitializeUnits()
     {
@@ -3757,6 +3800,79 @@ record PinnedClipSnapshot(
         ("India", "India Standard Time"), ("Singapore", "Singapore Standard Time"), ("Tokyo", "Tokyo Standard Time")
     };
 
+    static readonly (string City, string Country, string ZoneId, string Keywords)[] CuratedWorldCities =
+    {
+        ("Colombo", "Sri Lanka", "Sri Lanka Standard Time", "Western Province"),
+        ("Chennai", "India", "India Standard Time", "Madras Tamil Nadu"),
+        ("Mumbai", "India", "India Standard Time", "Bombay Maharashtra"),
+        ("New Delhi", "India", "India Standard Time", "Delhi"),
+        ("New York", "United States", "Eastern Standard Time", "USA NYC"),
+        ("Toronto", "Canada", "Eastern Standard Time", "Ontario"),
+        ("Washington, D.C.", "United States", "Eastern Standard Time", "USA"),
+        ("Chicago", "United States", "Central Standard Time", "USA Illinois"),
+        ("Dallas", "United States", "Central Standard Time", "USA Texas"),
+        ("Denver", "United States", "Mountain Standard Time", "USA Colorado"),
+        ("Los Angeles", "United States", "Pacific Standard Time", "USA California"),
+        ("San Francisco", "United States", "Pacific Standard Time", "USA California"),
+        ("Vancouver", "Canada", "Pacific Standard Time", "British Columbia"),
+        ("Mexico City", "Mexico", "Central Standard Time (Mexico)", "Ciudad de Mexico"),
+        ("Honolulu", "United States", "Hawaiian Standard Time", "Hawaii USA"),
+        ("Anchorage", "United States", "Alaskan Standard Time", "Alaska USA"),
+        ("London", "United Kingdom", "GMT Standard Time", "England Britain UK"),
+        ("Dublin", "Ireland", "GMT Standard Time", "Eire"),
+        ("Lisbon", "Portugal", "GMT Standard Time", "Europe"),
+        ("Paris", "France", "Romance Standard Time", "Europe"),
+        ("Berlin", "Germany", "W. Europe Standard Time", "Europe"),
+        ("Amsterdam", "Netherlands", "W. Europe Standard Time", "Europe Holland"),
+        ("Rome", "Italy", "W. Europe Standard Time", "Europe"),
+        ("Madrid", "Spain", "Romance Standard Time", "Europe"),
+        ("Zurich", "Switzerland", "W. Europe Standard Time", "Europe"),
+        ("Vienna", "Austria", "W. Europe Standard Time", "Europe"),
+        ("Stockholm", "Sweden", "W. Europe Standard Time", "Europe"),
+        ("Helsinki", "Finland", "FLE Standard Time", "Europe"),
+        ("Athens", "Greece", "GTB Standard Time", "Europe"),
+        ("Kyiv", "Ukraine", "FLE Standard Time", "Kiev Europe"),
+        ("Istanbul", "Türkiye", "Turkey Standard Time", "Turkey Europe Asia"),
+        ("Moscow", "Russia", "Russian Standard Time", "Moskva"),
+        ("Reykjavik", "Iceland", "Greenwich Standard Time", "Europe"),
+        ("Dubai", "United Arab Emirates", "Arabian Standard Time", "UAE"),
+        ("Riyadh", "Saudi Arabia", "Arab Standard Time", "KSA"),
+        ("Doha", "Qatar", "Arab Standard Time", "Middle East"),
+        ("Jerusalem", "Israel", "Israel Standard Time", "Tel Aviv"),
+        ("Cairo", "Egypt", "Egypt Standard Time", "Africa"),
+        ("Nairobi", "Kenya", "E. Africa Standard Time", "Africa"),
+        ("Johannesburg", "South Africa", "South Africa Standard Time", "Cape Town Africa"),
+        ("Lagos", "Nigeria", "W. Central Africa Standard Time", "Africa"),
+        ("Karachi", "Pakistan", "Pakistan Standard Time", "Islamabad"),
+        ("Dhaka", "Bangladesh", "Bangladesh Standard Time", "Asia"),
+        ("Kathmandu", "Nepal", "Nepal Standard Time", "Asia"),
+        ("Tashkent", "Uzbekistan", "West Asia Standard Time", "Asia"),
+        ("Bangkok", "Thailand", "SE Asia Standard Time", "Asia"),
+        ("Jakarta", "Indonesia", "SE Asia Standard Time", "Asia"),
+        ("Singapore", "Singapore", "Singapore Standard Time", "Asia"),
+        ("Kuala Lumpur", "Malaysia", "Singapore Standard Time", "Asia"),
+        ("Manila", "Philippines", "Singapore Standard Time", "Asia"),
+        ("Hong Kong", "China", "China Standard Time", "Asia SAR"),
+        ("Beijing", "China", "China Standard Time", "Peking Asia"),
+        ("Shanghai", "China", "China Standard Time", "Asia"),
+        ("Taipei", "Taiwan", "Taipei Standard Time", "Asia"),
+        ("Tokyo", "Japan", "Tokyo Standard Time", "Asia"),
+        ("Seoul", "South Korea", "Korea Standard Time", "Asia"),
+        ("Sydney", "Australia", "AUS Eastern Standard Time", "New South Wales"),
+        ("Melbourne", "Australia", "AUS Eastern Standard Time", "Victoria"),
+        ("Brisbane", "Australia", "E. Australia Standard Time", "Queensland"),
+        ("Perth", "Australia", "W. Australia Standard Time", "Western Australia"),
+        ("Adelaide", "Australia", "Cen. Australia Standard Time", "South Australia"),
+        ("Auckland", "New Zealand", "New Zealand Standard Time", "Wellington"),
+        ("Suva", "Fiji", "Fiji Standard Time", "Pacific"),
+        ("São Paulo", "Brazil", "E. South America Standard Time", "Sao Paulo Brasil"),
+        ("Rio de Janeiro", "Brazil", "E. South America Standard Time", "Brasil"),
+        ("Buenos Aires", "Argentina", "Argentina Standard Time", "South America"),
+        ("Santiago", "Chile", "Pacific SA Standard Time", "South America"),
+        ("Bogotá", "Colombia", "SA Pacific Standard Time", "Bogota South America"),
+        ("Lima", "Peru", "SA Pacific Standard Time", "South America")
+    };
+
     void UpdateWorld()
     {
         var sb = new StringBuilder();
@@ -3773,58 +3889,207 @@ record PinnedClipSnapshot(
         WorldText.Text = sb.ToString();
     }
 
+    static string CleanTimeZoneName(TimeZoneInfo zone)
+    {
+        string name = string.IsNullOrWhiteSpace(zone.StandardName) ? zone.Id : zone.StandardName.Trim();
+        if (name.Equals("Coordinated Universal Time", StringComparison.OrdinalIgnoreCase))
+            return "UTC";
+        if (name.EndsWith(" Standard Time", StringComparison.OrdinalIgnoreCase))
+            name = name[..^" Standard Time".Length].Trim();
+        else if (name.EndsWith(" Daylight Time", StringComparison.OrdinalIgnoreCase))
+            name = name[..^" Daylight Time".Length].Trim();
+        return string.IsNullOrWhiteSpace(name) ? zone.Id : name;
+    }
+
+    static bool MatchesClockSearch(WorldClockChoice item, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return true;
+        string[] terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return terms.All(term => item.SearchText.Contains(term, StringComparison.CurrentCultureIgnoreCase));
+    }
+
     void InitializeWorldClockChoices()
     {
-        ClockCityCombo.ItemsSource = Zones.Select(zone => zone.Name).ToArray();
-        ClockCityCombo.SelectedIndex = 0;
-        if (_st.WorldClockIds.Count == 0)
+        _worldClockChoices.Clear();
+        DateTimeOffset now = DateTimeOffset.Now;
+        var availableZones = TimeZoneInfo.GetSystemTimeZones();
+        var zoneMap = availableZones.ToDictionary(zone => zone.Id, StringComparer.OrdinalIgnoreCase);
+        var usedLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var city in CuratedWorldCities)
         {
-            _st.WorldClockIds.Add("Eastern Standard Time");
-            _st.WorldClockIds.Add("GMT Standard Time");
+            if (!zoneMap.TryGetValue(city.ZoneId, out TimeZoneInfo? zone)) continue;
+            string cityName = $"{city.City}, {city.Country}";
+            string offsetText = $"UTC{FormatUtcOffset(zone.GetUtcOffset(now))}";
+            string label = $"{cityName} · {offsetText}";
+            if (!usedLabels.Add(label))
+            {
+                label = $"{cityName} ({zone.Id}) · {offsetText}";
+                usedLabels.Add(label);
+            }
+            string toolTip = $"{cityName}\n{zone.DisplayName} · {offsetText}";
+            string searchText = $"{cityName} {label} {offsetText} {city.Keywords} {zone.StandardName} {zone.DaylightName} {zone.DisplayName} {zone.Id}";
+            _worldClockChoices.Add(new WorldClockChoice(label, city.ZoneId, searchText, toolTip, cityName));
         }
+
+        foreach (TimeZoneInfo zone in availableZones)
+        {
+            string cleanName = CleanTimeZoneName(zone);
+            string offsetText = $"UTC{FormatUtcOffset(zone.GetUtcOffset(now))}";
+            string label = $"{cleanName} · {offsetText}";
+            string cityName = cleanName;
+            if (!usedLabels.Add(label))
+            {
+                cityName = $"{cleanName} ({zone.Id})";
+                label = $"{cityName} · {offsetText}";
+                usedLabels.Add(label);
+            }
+            string toolTip = $"{cleanName}\n{zone.DisplayName} · {offsetText}";
+            string searchText = $"{cleanName} {label} {offsetText} {zone.StandardName} {zone.DaylightName} {zone.DisplayName} {zone.Id}";
+            _worldClockChoices.Add(new WorldClockChoice(label, zone.Id, searchText, toolTip, cityName));
+        }
+
+        _worldClockChoices.Sort((left, right) => StringComparer.CurrentCultureIgnoreCase.Compare(left.Label, right.Label));
+
+        if (_st.WorldClockCities.Count == 0)
+        {
+            foreach (string id in _st.WorldClockIds.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                TimeZoneInfo? zone = availableZones.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                if (zone == null) continue;
+                string cityName = CuratedWorldCities.FirstOrDefault(item => item.ZoneId.Equals(id, StringComparison.OrdinalIgnoreCase)).City;
+                string label = string.IsNullOrWhiteSpace(cityName) ? CleanTimeZoneName(zone) : cityName;
+                _st.WorldClockCities.Add(new WorldClockCity { Label = label, TimeZoneId = zone.Id });
+            }
+            if (_st.WorldClockCities.Count == 0)
+            {
+                TimeZoneInfo? colombo = availableZones.FirstOrDefault(zone => zone.Id == "Sri Lanka Standard Time");
+                TimeZoneInfo? london = availableZones.FirstOrDefault(zone => zone.Id == "GMT Standard Time");
+                if (colombo != null) _st.WorldClockCities.Add(new WorldClockCity { Label = "Colombo", TimeZoneId = colombo.Id });
+                if (london != null) _st.WorldClockCities.Add(new WorldClockCity { Label = "London", TimeZoneId = london.Id });
+            }
+            _st.Save();
+        }
+
+        TimeZoneInfo localZone = TimeZoneInfo.Local;
+        string localOffset = $"UTC{FormatUtcOffset(localZone.GetUtcOffset(now))}";
+        var localChoice = new WorldClockChoice(
+            "Local Time",
+            "",
+            $"local time system default reset {localZone.StandardName} {localZone.Id} {localOffset}",
+            $"Local Time\n{localZone.StandardName} · {localOffset}",
+            "Local Time");
+
+        _worldClockReferences.Clear();
+        _worldClockReferences.Add(localChoice);
+        _worldClockReferences.AddRange(_worldClockChoices);
+
+        _compareFromChoice = null;
+        _compareToChoice = null;
+
+        _updatingClockSearch = true;
+        try
+        {
+            _clockCityView = new ListCollectionView(_worldClockChoices);
+            ClockCityCombo.ItemsSource = _clockCityView;
+            ClockCityCombo.SelectedIndex = -1;
+            ClockCityCombo.Text = "";
+            ClockCityCombo.Tag = "Search city or country...";
+            ClockCityCombo.ToolTip = "Type to search a city, country, or time zone";
+
+            _clockCompareFromView = new ListCollectionView(_worldClockChoices);
+            ClockCompareFromCombo.ItemsSource = _clockCompareFromView;
+            ClockCompareFromCombo.SelectedIndex = -1;
+            ClockCompareFromCombo.Text = "";
+            ClockCompareFromCombo.ToolTip = "Type to search a city, country, or time zone";
+
+            _clockCompareToView = new ListCollectionView(_worldClockChoices);
+            ClockCompareToCombo.ItemsSource = _clockCompareToView;
+            ClockCompareToCombo.SelectedIndex = -1;
+            ClockCompareToCombo.Text = "";
+            ClockCompareToCombo.ToolTip = "Type to search a city, country, or time zone";
+        }
+        finally
+        {
+            _updatingClockSearch = false;
+        }
+
+        InitializeAlarms();
+        UpdateClockFormatDisplay();
+        ShowClockView(0);
     }
 
     void BuildWorldClockRows()
     {
         WorldClockList.Children.Clear();
         _worldClockLabels.Clear();
-        foreach (string id in _st.WorldClockIds.Distinct(StringComparer.OrdinalIgnoreCase).Take(6))
+        foreach (WorldClockCity city in _st.WorldClockCities
+                     .Where(item => !string.IsNullOrWhiteSpace(item.Label) && !string.IsNullOrWhiteSpace(item.TimeZoneId))
+                     .GroupBy(item => item.Label, StringComparer.OrdinalIgnoreCase).Select(group => group.First()))
         {
-            var zone = Zones.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-            if (string.IsNullOrEmpty(zone.Id)) continue;
+            try { _ = TimeZoneInfo.FindSystemTimeZoneById(city.TimeZoneId); }
+            catch (TimeZoneNotFoundException) { continue; }
+            catch (InvalidTimeZoneException) { continue; }
 
-            var row = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+            var row = new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var description = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            description.Children.Add(new TextBlock
+            var infoPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            infoPanel.Children.Add(new TextBlock
             {
-                Text = zone.Name,
-                FontSize = 16,
+                Text = city.Label,
+                FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White
+                Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis
             });
-            var offsetText = new TextBlock { FontSize = 12, Foreground = Br("#8C8E9A"), Margin = new Thickness(0, 1, 0, 0) };
-            description.Children.Add(offsetText);
-            row.Children.Add(description);
+            var zoneText = new TextBlock
+            {
+                FontSize = 10.5,
+                Foreground = Br("#8C8E9A"),
+                Margin = new Thickness(0, 1, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            infoPanel.Children.Add(zoneText);
+
+            var badges = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+            var refBadge = new Border
+            {
+                Background = Br("#232632"),
+                BorderBrush = Br("#3E4354"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 1, 5, 1),
+                Visibility = Visibility.Collapsed,
+                Child = new TextBlock
+                {
+                    Text = "REF",
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Br("#E6E7EE")
+                }
+            };
+            badges.Children.Add(refBadge);
+            infoPanel.Children.Add(badges);
+            row.Children.Add(infoPanel);
 
             var timeText = new TextBlock
             {
-                FontSize = 21,
+                FontSize = 19,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 6, 0)
+                TextAlignment = TextAlignment.Right,
+                Margin = new Thickness(6, 0, 6, 0)
             };
             Grid.SetColumn(timeText, 1);
             row.Children.Add(timeText);
-
             var removeButton = new Button
             {
                 Content = "×",
-                Tag = id,
+                Tag = city.Label,
                 Style = (Style)FindResource("Pill"),
                 Padding = new Thickness(8, 3, 8, 3),
                 Margin = new Thickness(2, 0, 0, 0),
@@ -3834,16 +4099,18 @@ record PinnedClipSnapshot(
             removeButton.Click += ClockRemoveCity_Click;
             Grid.SetColumn(removeButton, 2);
             row.Children.Add(removeButton);
-
             var card = new Border
             {
                 Background = Br("#111216"),
+                BorderBrush = Br("#1E2026"),
+                BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(10, 7, 8, 7),
+                Margin = new Thickness(0, 0, 0, 7),
                 Child = row
             };
             WorldClockList.Children.Add(card);
-            _worldClockLabels[id] = (timeText, offsetText);
+            _worldClockLabels[city.Label] = (city.TimeZoneId, timeText, zoneText, refBadge, infoPanel);
         }
 
         if (_worldClockLabels.Count == 0)
@@ -3857,68 +4124,1551 @@ record PinnedClipSnapshot(
         UpdateWorldClockPage();
     }
 
+    void BuildCompareRows(DateTimeOffset now)
+    {
+        WorldClockList.Children.Clear();
+        _worldClockLabels.Clear();
+        _compareLabels.Clear();
+
+        if (_compareFromChoice == null || _compareToChoice == null ||
+            string.IsNullOrWhiteSpace(_compareFromChoice.TimeZoneId) ||
+            string.IsNullOrWhiteSpace(_compareToChoice.TimeZoneId))
+        {
+            WorldClockList.Children.Add(new TextBlock
+            {
+                Text = "Select two cities from the dropdowns above to compare their times.",
+                FontSize = 13,
+                Foreground = Br("#8C8E9A"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(2, 8, 0, 0)
+            });
+            return;
+        }
+
+        AddCompareRow(GetChoiceDisplayName(_compareFromChoice), _compareFromChoice.TimeZoneId);
+        AddCompareRow(GetChoiceDisplayName(_compareToChoice), _compareToChoice.TimeZoneId);
+
+        try
+        {
+            TimeZoneInfo zoneFrom = TimeZoneInfo.FindSystemTimeZoneById(_compareFromChoice.TimeZoneId);
+            TimeZoneInfo zoneTo = TimeZoneInfo.FindSystemTimeZoneById(_compareToChoice.TimeZoneId);
+            TimeSpan diff = zoneTo.GetUtcOffset(now) - zoneFrom.GetUtcOffset(now);
+            string fromName = GetChoiceDisplayName(_compareFromChoice);
+            string toName = GetChoiceDisplayName(_compareToChoice);
+            string diffText = diff == TimeSpan.Zero
+                ? "the same time"
+                : $"{Math.Abs(diff.Hours)}h {Math.Abs(diff.Minutes)}m {(diff > TimeSpan.Zero ? "ahead" : "behind")}";
+            string detail = diff == TimeSpan.Zero
+                ? $"{toName} and {fromName} are at the same time"
+                : $"{toName} is {diffText} of {fromName}";
+
+            var diffTextBlock = new TextBlock
+            {
+                Text = detail,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Br("#E6E7EE"),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            WorldClockList.Children.Add(new Border
+            {
+                Background = Br("#1A1B22"),
+                BorderBrush = Br("#2E3040"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 2, 0, 0),
+                Child = diffTextBlock
+            });
+        }
+        catch (TimeZoneNotFoundException) { }
+        catch (InvalidTimeZoneException) { }
+    }
+
+    void AddCompareRow(string cityLabel, string zoneId)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var infoPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        infoPanel.Children.Add(new TextBlock
+        {
+            Text = cityLabel,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        var zoneText = new TextBlock
+        {
+            FontSize = 10.5,
+            Foreground = Br("#8C8E9A"),
+            Margin = new Thickness(0, 1, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        infoPanel.Children.Add(zoneText);
+        row.Children.Add(infoPanel);
+
+        var timeText = new TextBlock
+        {
+            FontSize = 19,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right,
+            Margin = new Thickness(6, 0, 6, 0)
+        };
+        Grid.SetColumn(timeText, 1);
+        row.Children.Add(timeText);
+
+        var card = new Border
+        {
+            Background = Br("#111216"),
+            BorderBrush = Br("#1E2026"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, 7),
+            Child = row
+        };
+        WorldClockList.Children.Add(card);
+        _compareLabels[cityLabel] = (zoneId, timeText, zoneText, infoPanel);
+    }
+
     void UpdateWorldClockPage()
     {
         DateTimeOffset now = DateTimeOffset.Now;
-        ClockLocalTimeText.Text = now.ToLocalTime().ToString("HH:mm");
-        ClockLocalDateText.Text = now.ToLocalTime().ToString("dddd, d MMMM yyyy");
-        var localZone = TimeZoneInfo.Local;
-        ClockLocalZoneText.Text = $"{localZone.StandardName}  ·  UTC{FormatUtcOffset(localZone.GetUtcOffset(now))}";
+        UpdateLocalTimeCard(now);
 
-        foreach (var (id, labels) in _worldClockLabels)
+        foreach (var (cityLabel, labels) in _worldClockLabels)
         {
             try
             {
-                var zone = TimeZoneInfo.FindSystemTimeZoneById(id);
-                var local = TimeZoneInfo.ConvertTime(now, zone);
-                labels.Time.Text = local.ToString("HH:mm");
-                labels.Offset.Text = $"{zone.StandardName}  ·  UTC{FormatUtcOffset(zone.GetUtcOffset(now))}";
+                TimeZoneInfo zone = TimeZoneInfo.FindSystemTimeZoneById(labels.ZoneId);
+                DateTimeOffset cityTime = TimeZoneInfo.ConvertTime(now, zone);
+                string utcText = $"UTC{FormatUtcOffset(zone.GetUtcOffset(now))}";
+
+                labels.Time.Text = FormatClock(cityTime.DateTime);
+                labels.ZoneText.Text = $"{CleanTimeZoneName(zone)} · {utcText}";
+                // Never toggle badge visibility on each tick (prevents hover/compositor flicker).
+                // Badge stays collapsed; only its text updates.
+                SetToolTipIfChanged(labels.InfoPanel, $"{cityLabel}\n{zone.StandardName} · {utcText}");
             }
             catch (TimeZoneNotFoundException)
             {
                 labels.Time.Text = "--:--";
-                labels.Offset.Text = "Time zone unavailable";
+                labels.ZoneText.Text = "Time zone unavailable";
+                SetToolTipIfChanged(labels.InfoPanel, $"{cityLabel}\nTime zone unavailable");
             }
             catch (InvalidTimeZoneException)
             {
                 labels.Time.Text = "--:--";
-                labels.Offset.Text = "Time zone unavailable";
+                labels.ZoneText.Text = "Time zone unavailable";
+                SetToolTipIfChanged(labels.InfoPanel, $"{cityLabel}\nTime zone unavailable");
             }
         }
+
+        foreach (var (cityLabel, labels) in _compareLabels)
+        {
+            try
+            {
+                TimeZoneInfo zone = TimeZoneInfo.FindSystemTimeZoneById(labels.ZoneId);
+                DateTimeOffset cityTime = TimeZoneInfo.ConvertTime(now, zone);
+                string utcText = $"UTC{FormatUtcOffset(zone.GetUtcOffset(now))}";
+
+                labels.Time.Text = FormatClock(cityTime.DateTime);
+                labels.ZoneText.Text = $"{CleanTimeZoneName(zone)} · {utcText}";
+                SetToolTipIfChanged(labels.InfoPanel, $"{cityLabel}\n{zone.StandardName} · {utcText}");
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                labels.Time.Text = "--:--";
+                labels.ZoneText.Text = "Time zone unavailable";
+                SetToolTipIfChanged(labels.InfoPanel, $"{cityLabel}\nTime zone unavailable");
+            }
+            catch (InvalidTimeZoneException)
+            {
+                labels.Time.Text = "--:--";
+                labels.ZoneText.Text = "Time zone unavailable";
+                SetToolTipIfChanged(labels.InfoPanel, $"{cityLabel}\nTime zone unavailable");
+            }
+        }
+    }
+
+    // Avoids reassigning an identical tooltip string every second (prevents tooltip hover churn).
+    static void SetToolTipIfChanged(FrameworkElement element, string text)
+    {
+        if (!string.Equals(element.ToolTip as string, text, StringComparison.Ordinal))
+            element.ToolTip = text;
+    }
+
+    // Updates only the text that actually changed on the LOCAL TIME card.
+    // No re-binding, no Visibility toggling, no layout churn — prevents tick/hover flicker.
+    void UpdateLocalTimeCard(DateTimeOffset now)
+    {
+        if (ClockLocalTimeText == null || ClockLocalDateText == null || ClockLocalZoneText == null) return;
+        DateTime local = now.LocalDateTime;
+        string timeText = FormatClock(local);
+        string dateText = local.ToString("dddd, d MMMM yyyy", CultureInfo.InvariantCulture);
+        TimeZoneInfo localZone = TimeZoneInfo.Local;
+        string zoneText = $"{CleanTimeZoneName(localZone)} · UTC{FormatUtcOffset(localZone.GetUtcOffset(now))}";
+        if (!string.Equals(ClockLocalTimeText.Text, timeText, StringComparison.Ordinal))
+            ClockLocalTimeText.Text = timeText;
+        if (!string.Equals(ClockLocalDateText.Text, dateText, StringComparison.Ordinal))
+            ClockLocalDateText.Text = dateText;
+        if (!string.Equals(ClockLocalZoneText.Text, zoneText, StringComparison.Ordinal))
+            ClockLocalZoneText.Text = zoneText;
+    }
+
+    string FormatClock(DateTime time) => _st.ClockUse24Hour ? time.ToString("HH:mm") : time.ToString("h:mm tt", CultureInfo.InvariantCulture);
+
+    string FormatAlarmTime(string value)
+    {
+        if (!DateTime.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime time)) return value;
+        return FormatClock(time);
+    }
+
+    static bool TryNormalizeAlarmTime(string value, out string normalized)
+    {
+        string[] formats = { "H:mm", "HH:mm", "h:mm tt", "hh:mm tt" };
+        if (DateTime.TryParseExact(value.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out DateTime time))
+        {
+            normalized = time.ToString("HH:mm", CultureInfo.InvariantCulture);
+            return true;
+        }
+        normalized = "";
+        return false;
     }
 
     static string FormatUtcOffset(TimeSpan offset) =>
         $"{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}";
 
-    void ClockAddCity_Click(object sender, RoutedEventArgs e)
+    static string FormatOffsetDelta(TimeSpan delta)
     {
-        if (ClockCityCombo.SelectedItem is not string city) return;
-        var zone = Zones.FirstOrDefault(item => item.Name.Equals(city, StringComparison.Ordinal));
-        if (string.IsNullOrEmpty(zone.Id)) return;
-        if (_st.WorldClockIds.Contains(zone.Id, StringComparer.OrdinalIgnoreCase))
-        {
-            ShowBanner(city, 3, "Already on your world clock", "🕒");
-            return;
-        }
-        if (_st.WorldClockIds.Count >= 6)
-        {
-            ShowBanner("World clock", 3, "Up to six cities can be shown", "🕒");
-            return;
-        }
+        TimeSpan amount = delta.Duration();
+        return $"{(delta < TimeSpan.Zero ? "-" : "+")}{(int)amount.TotalHours}h {amount.Minutes:00}m";
+    }
 
-        _st.WorldClockIds.Add(zone.Id);
+    static string FormatDayDifference(int days) => days switch
+    {
+        -1 => "Yesterday",
+        0 => "Today",
+        1 => "Tomorrow",
+        < -1 => $"{Math.Abs(days)} days earlier",
+        _ => $"{days} days later"
+    };
+
+    static TextBox? GetComboEditableTextBox(ComboBox combo) =>
+        combo.Template?.FindName("PART_EditableTextBox", combo) as TextBox;
+
+    static string GetChoiceDisplayName(WorldClockChoice choice) =>
+        string.IsNullOrWhiteSpace(choice.CityName) ? choice.Label : choice.CityName;
+
+    bool IsWorldClockCityAdded(WorldClockChoice choice)
+    {
+        string displayName = GetChoiceDisplayName(choice);
+        return _st.WorldClockCities.Any(city =>
+            city.Label.Equals(displayName, StringComparison.OrdinalIgnoreCase) ||
+            city.Label.Equals(choice.Label, StringComparison.OrdinalIgnoreCase));
+    }
+
+    bool InsertWorldClockCityIfMissing(WorldClockChoice choice)
+    {
+        if (string.IsNullOrWhiteSpace(choice.TimeZoneId) || IsWorldClockCityAdded(choice)) return false;
+        string displayName = GetChoiceDisplayName(choice);
+        _st.WorldClockCities.Insert(0, new WorldClockCity { Label = displayName, TimeZoneId = choice.TimeZoneId });
+        if (!_st.WorldClockIds.Contains(choice.TimeZoneId, StringComparer.OrdinalIgnoreCase))
+            _st.WorldClockIds.Add(choice.TimeZoneId);
+        return true;
+    }
+
+    void AddWorldClockChoice(WorldClockChoice choice)
+    {
+        if (string.IsNullOrWhiteSpace(choice.TimeZoneId)) return;
+        string displayName = GetChoiceDisplayName(choice);
+        if (!InsertWorldClockCityIfMissing(choice))
+        {
+            ShowBanner(displayName, 3, "Already on your world clock", "🕒");
+            return;
+        }
         _st.Save();
         BuildWorldClockRows();
+    }
+
+    WorldClockChoice? ResolveWorldClockChoice(ComboBox combo, IEnumerable<WorldClockChoice> source)
+    {
+        string query = (GetComboEditableTextBox(combo)?.Text ?? combo.Text).Trim();
+        if (combo.SelectedItem is WorldClockChoice selected &&
+            (string.IsNullOrWhiteSpace(query) || selected.Label.Equals(query, StringComparison.OrdinalIgnoreCase)))
+            return selected;
+        if (string.IsNullOrWhiteSpace(query)) return null;
+
+        List<WorldClockChoice> items = source as List<WorldClockChoice> ?? source.ToList();
+        return items.FirstOrDefault(item => item.Label.Equals(query, StringComparison.OrdinalIgnoreCase))
+            ?? items.FirstOrDefault(item => item.CityName.Equals(query, StringComparison.OrdinalIgnoreCase))
+            ?? items.FirstOrDefault(item => item.CityName.StartsWith(query, StringComparison.CurrentCultureIgnoreCase))
+            ?? items.FirstOrDefault(item => item.Label.StartsWith(query, StringComparison.CurrentCultureIgnoreCase))
+            ?? items.FirstOrDefault(item => MatchesClockCountry(item, query))
+            ?? items.FirstOrDefault(item => MatchesClockSearch(item, query));
+    }
+
+    static bool MatchesClockCountry(WorldClockChoice item, string query)
+    {
+        int comma = item.CityName.IndexOf(',');
+        if (comma < 0 || comma + 1 >= item.CityName.Length) return false;
+        string country = item.CityName[(comma + 1)..].Trim();
+        return country.Equals(query, StringComparison.OrdinalIgnoreCase) ||
+               country.StartsWith(query, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    void ClockAddCity_Click(object sender, RoutedEventArgs e)
+    {
+        WorldClockChoice? primary = ResolveWorldClockChoice(ClockCityCombo, _worldClockChoices);
+        if (primary == null)
+        {
+            string query = (GetComboEditableTextBox(ClockCityCombo)?.Text ?? ClockCityCombo.Text).Trim();
+            if (!string.IsNullOrWhiteSpace(query))
+                ShowBanner("Add city", 3, "No matching city found", "🕒");
+            return;
+        }
+        AddWorldClockChoice(primary);
+        SelectFirstWorldClockCity();
+    }
+
+    void SelectFirstWorldClockCity()
+    {
+        _updatingClockSearch = true;
+        try
+        {
+            ClockCityCombo.IsDropDownOpen = false;
+            ClockCityCombo.SelectedIndex = -1;
+            ClockCityCombo.Text = "";
+            if (GetComboEditableTextBox(ClockCityCombo) is TextBox tb) tb.Text = "";
+            if (_clockCityView != null) _clockCityView.Filter = null;
+            ClockCityCombo.ToolTip = "Type to search a city, country, or time zone";
+
+            ClockCompareFromCombo.IsDropDownOpen = false;
+            ClockCompareFromCombo.SelectedIndex = -1;
+            ClockCompareFromCombo.Text = "";
+            if (GetComboEditableTextBox(ClockCompareFromCombo) is TextBox tbf) tbf.Text = "";
+            if (_clockCompareFromView != null) _clockCompareFromView.Filter = null;
+
+            ClockCompareToCombo.IsDropDownOpen = false;
+            ClockCompareToCombo.SelectedIndex = -1;
+            ClockCompareToCombo.Text = "";
+            if (GetComboEditableTextBox(ClockCompareToCombo) is TextBox tbt) tbt.Text = "";
+            if (_clockCompareToView != null) _clockCompareToView.Filter = null;
+        }
+        finally
+        {
+            _updatingClockSearch = false;
+        }
+    }
+
+    void ClockCompareAddCity_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateCompareSelection();
+    }
+
+    void UpdateCompareSelection()
+    {
+        if (_cur != 1) return;
+        BuildCompareRows(DateTimeOffset.Now);
     }
 
     void ClockRemoveCity_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string id }) return;
-        _st.WorldClockIds.RemoveAll(existing => existing.Equals(id, StringComparison.OrdinalIgnoreCase));
+        if (sender is not Button { Tag: string label }) return;
+        string? zoneId = _st.WorldClockCities.FirstOrDefault(city => city.Label.Equals(label, StringComparison.OrdinalIgnoreCase))?.TimeZoneId;
+        _st.WorldClockCities.RemoveAll(existing => existing.Label.Equals(label, StringComparison.OrdinalIgnoreCase));
+        if (zoneId != null && !_st.WorldClockCities.Any(city => city.TimeZoneId.Equals(zoneId, StringComparison.OrdinalIgnoreCase)))
+            _st.WorldClockIds.RemoveAll(existing => existing.Equals(zoneId, StringComparison.OrdinalIgnoreCase));
         _st.Save();
         BuildWorldClockRows();
     }
 
+    void ClockSearchCombo_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_skipNextClockTextSelectAll)
+        {
+            _skipNextClockTextSelectAll = false;
+            return;
+        }
+        if (sender is ComboBox combo && GetComboEditableTextBox(combo) is TextBox tb)
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => tb.SelectAll()));
+    }
+
+    void ClockSearchCombo_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ComboBox combo || GetComboEditableTextBox(combo) is not TextBox tb) return;
+        if (e.OriginalSource is DependencyObject source && !IsDescendantOf(source, tb)) return;
+        if (!tb.IsKeyboardFocused)
+        {
+            e.Handled = true;
+            _skipNextClockTextSelectAll = true;
+            tb.Focus();
+            tb.SelectAll();
+        }
+    }
+
+    void FilterClockCombo(ComboBox combo, ListCollectionView? view, bool isCompare)
+    {
+        if (_updatingClockSearch || view == null || GetComboEditableTextBox(combo) is not TextBox tb) return;
+        if (!tb.IsKeyboardFocusWithin && !combo.IsDropDownOpen) return;
+
+        string query = tb.Text;
+        int caret = tb.CaretIndex;
+        string trimmed = query.Trim();
+
+        _updatingClockSearch = true;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(trimmed))
+                view.Filter = null;
+            else
+                view.Filter = obj => obj is WorldClockChoice choice &&
+                                     (isCompare && string.IsNullOrWhiteSpace(choice.TimeZoneId)
+                                         ? choice.SearchText.Contains(trimmed, StringComparison.CurrentCultureIgnoreCase)
+                                         : MatchesClockSearch(choice, trimmed));
+
+            if (!isCompare && combo.SelectedItem is WorldClockChoice current &&
+                !current.Label.Equals(query, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.SelectedIndex = -1;
+            }
+
+            if (!string.Equals(tb.Text, query, StringComparison.Ordinal))
+            {
+                tb.Text = query;
+                tb.CaretIndex = Math.Clamp(caret, 0, query.Length);
+            }
+
+            if (tb.IsKeyboardFocusWithin)
+                combo.IsDropDownOpen = !view.IsEmpty;
+        }
+        finally
+        {
+            _updatingClockSearch = false;
+        }
+    }
+
+    void ClockCityCombo_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (sender is ComboBox combo && ReferenceEquals(combo, ClockCityCombo))
+            FilterClockCombo(ClockCityCombo, _clockCityView, isCompare: false);
+    }
+
+    void ClockCompareFromCombo_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        FilterClockCombo(ClockCompareFromCombo, _clockCompareFromView, isCompare: false);
+    }
+
+    void ClockCompareToCombo_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        FilterClockCombo(ClockCompareToCombo, _clockCompareToView, isCompare: false);
+    }
+
+    void ClockCityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingClockSearch) return;
+        bool byArrowKey = Keyboard.IsKeyDown(Key.Up) || Keyboard.IsKeyDown(Key.Down);
+        if (ClockCityCombo.SelectedItem is WorldClockChoice choice)
+        {
+            ClockCityCombo.ToolTip = choice.ToolTipText;
+            if (!byArrowKey && _clockCityView != null)
+            {
+                _updatingClockSearch = true;
+                try
+                {
+                    _clockCityView.Filter = null;
+                    ClockCityCombo.Text = choice.Label;
+                }
+                finally { _updatingClockSearch = false; }
+            }
+        }
+        else
+        {
+            ClockCityCombo.ToolTip = "Type to search a city, country, or time zone";
+        }
+    }
+
+    void ClockCompareFromCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingClockSearch) return;
+        if (ClockCompareFromCombo.SelectedItem is not WorldClockChoice choice) return;
+        _compareFromChoice = choice;
+        BuildCompareRows(DateTimeOffset.Now);
+        if (!Keyboard.IsKeyDown(Key.Up) && !Keyboard.IsKeyDown(Key.Down))
+        {
+            _updatingClockSearch = true;
+            try
+            {
+                if (_clockCompareFromView != null) _clockCompareFromView.Filter = null;
+                ClockCompareFromCombo.Text = choice.Label;
+                if (GetComboEditableTextBox(ClockCompareFromCombo) is TextBox tb) tb.Text = choice.Label;
+            }
+            finally { _updatingClockSearch = false; }
+            ClockCompareFromCombo.IsDropDownOpen = false;
+        }
+    }
+
+    void ClockCompareToCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingClockSearch) return;
+        if (ClockCompareToCombo.SelectedItem is not WorldClockChoice choice) return;
+        _compareToChoice = choice;
+        BuildCompareRows(DateTimeOffset.Now);
+        if (!Keyboard.IsKeyDown(Key.Up) && !Keyboard.IsKeyDown(Key.Down))
+        {
+            _updatingClockSearch = true;
+            try
+            {
+                if (_clockCompareToView != null) _clockCompareToView.Filter = null;
+                ClockCompareToCombo.Text = choice.Label;
+                if (GetComboEditableTextBox(ClockCompareToCombo) is TextBox tb) tb.Text = choice.Label;
+            }
+            finally { _updatingClockSearch = false; }
+            ClockCompareToCombo.IsDropDownOpen = false;
+        }
+    }
+
+    void ClockCityCombo_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ClockAddCity_Click(sender, e);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && ClockCityCombo.IsDropDownOpen)
+        {
+            ClockCityCombo.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+    }
+
+    void ClockCompareFromCombo_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            WorldClockChoice? match = ResolveWorldClockChoice(ClockCompareFromCombo, _worldClockChoices);
+            if (match != null && !string.IsNullOrWhiteSpace(match.TimeZoneId))
+            {
+                _compareFromChoice = match;
+                _updatingClockSearch = true;
+                try { ClockCompareFromCombo.Text = match.Label; }
+                finally { _updatingClockSearch = false; }
+                ClockCompareFromCombo.IsDropDownOpen = false;
+                BuildCompareRows(DateTimeOffset.Now);
+            }
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && ClockCompareFromCombo.IsDropDownOpen)
+        {
+            ClockCompareFromCombo.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+    }
+
+    void ClockCompareToCombo_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            WorldClockChoice? match = ResolveWorldClockChoice(ClockCompareToCombo, _worldClockChoices);
+            if (match != null && !string.IsNullOrWhiteSpace(match.TimeZoneId))
+            {
+                _compareToChoice = match;
+                _updatingClockSearch = true;
+                try { ClockCompareToCombo.Text = match.Label; }
+                finally { _updatingClockSearch = false; }
+                ClockCompareToCombo.IsDropDownOpen = false;
+                BuildCompareRows(DateTimeOffset.Now);
+            }
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && ClockCompareToCombo.IsDropDownOpen)
+        {
+            ClockCompareToCombo.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+    }
+
+    void ClockCityCombo_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (ClockCityCombo.IsKeyboardFocusWithin || ClockCityCombo.IsDropDownOpen) return;
+        if (_clockCityView != null) _clockCityView.Filter = null;
+    }
+
+    void ClockCompareFromCombo_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (ClockCompareFromCombo.IsKeyboardFocusWithin || ClockCompareFromCombo.IsDropDownOpen) return;
+        if (_clockCompareFromView != null) _clockCompareFromView.Filter = null;
+        if (GetComboEditableTextBox(ClockCompareFromCombo) is TextBox tb && string.IsNullOrWhiteSpace(tb.Text))
+            _compareFromChoice = null;
+    }
+
+    void ClockCompareToCombo_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (ClockCompareToCombo.IsKeyboardFocusWithin || ClockCompareToCombo.IsDropDownOpen) return;
+        if (_clockCompareToView != null) _clockCompareToView.Filter = null;
+        if (GetComboEditableTextBox(ClockCompareToCombo) is TextBox tb && string.IsNullOrWhiteSpace(tb.Text))
+            _compareToChoice = null;
+    }
+
+    void ClockCityCombo_DropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox combo) return;
+        if (!_updatingClockSearch && _clockCityView != null)
+        {
+            string text = GetComboEditableTextBox(combo)?.Text ?? combo.Text;
+            if (string.IsNullOrWhiteSpace(text) ||
+                (combo.SelectedItem is WorldClockChoice selected && selected.Label.Equals(text, StringComparison.OrdinalIgnoreCase)))
+            {
+                _updatingClockSearch = true;
+                try { _clockCityView.Filter = null; }
+                finally { _updatingClockSearch = false; }
+            }
+        }
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            PositionClockCityPopup(combo);
+            if (!_updatingClockSearch && GetComboEditableTextBox(combo) is TextBox tb && !tb.IsKeyboardFocused)
+            {
+                tb.Focus();
+                tb.SelectAll();
+            }
+        }));
+    }
+
+    void ClockCompareFromCombo_DropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox combo) return;
+        if (!_updatingClockSearch && _clockCompareFromView != null)
+        {
+            string text = GetComboEditableTextBox(combo)?.Text ?? combo.Text;
+            if (string.IsNullOrWhiteSpace(text) ||
+                (combo.SelectedItem is WorldClockChoice selected && selected.Label.Equals(text, StringComparison.OrdinalIgnoreCase)))
+            {
+                _updatingClockSearch = true;
+                try { _clockCompareFromView.Filter = null; }
+                finally { _updatingClockSearch = false; }
+            }
+        }
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            PositionClockCityPopup(combo);
+            if (!_updatingClockSearch && GetComboEditableTextBox(combo) is TextBox tb && !tb.IsKeyboardFocused)
+            {
+                tb.Focus();
+                tb.SelectAll();
+            }
+        }));
+    }
+
+    void ClockCompareToCombo_DropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox combo) return;
+        if (!_updatingClockSearch && _clockCompareToView != null)
+        {
+            string text = GetComboEditableTextBox(combo)?.Text ?? combo.Text;
+            if (string.IsNullOrWhiteSpace(text) ||
+                (combo.SelectedItem is WorldClockChoice selected && selected.Label.Equals(text, StringComparison.OrdinalIgnoreCase)))
+            {
+                _updatingClockSearch = true;
+                try { _clockCompareToView.Filter = null; }
+                finally { _updatingClockSearch = false; }
+            }
+        }
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            PositionClockCityPopup(combo);
+            if (!_updatingClockSearch && GetComboEditableTextBox(combo) is TextBox tb && !tb.IsKeyboardFocused)
+            {
+                tb.Focus();
+                tb.SelectAll();
+            }
+        }));
+    }
+
+    void ClockCityCombo_DropDownClosed(object sender, EventArgs e)
+    {
+        if (_clockCityView != null && !ClockCityCombo.IsKeyboardFocusWithin)
+            _clockCityView.Filter = null;
+    }
+
+    void ClockCompareFromCombo_DropDownClosed(object sender, EventArgs e)
+    {
+        if (_clockCompareFromView != null && !ClockCompareFromCombo.IsKeyboardFocusWithin)
+            _clockCompareFromView.Filter = null;
+    }
+
+    void ClockCompareToCombo_DropDownClosed(object sender, EventArgs e)
+    {
+        if (_clockCompareToView != null && !ClockCompareToCombo.IsKeyboardFocusWithin)
+            _clockCompareToView.Filter = null;
+    }
+
+    void ClockFormat_Click(object sender, RoutedEventArgs e)
+    {
+        _st.ClockUse24Hour = !_st.ClockUse24Hour;
+        _st.Save();
+        UpdateClockFormatDisplay();
+    }
+
+    void UpdateClockFormatDisplay()
+    {
+        if (ClockFormatButton == null) return;
+        ClockFormatButton.Content = _st.ClockUse24Hour ? "24h" : "12h";
+        ClockFormatButton.ToolTip = _st.ClockUse24Hour ? "Switch to 12-hour time" : "Switch to 24-hour time";
+        AlarmTimeInput.ToolTip = _st.ClockUse24Hour ? "Alarm time (HH:mm)" : "Alarm time (h:mm)";
+        if (_alarmAmPmComboInitialized && AlarmAmPmCombo != null)
+            AlarmAmPmCombo.Visibility = _st.ClockUse24Hour ? Visibility.Collapsed : Visibility.Visible;
+        if (TryReadNewAlarmTime(out string normalized))
+            SetAlarmInputFrom24(normalized);
+        else SetAlarmInputFrom24("07:00");
+        UpdateWorldClockPage();
+        BuildAlarmRows();
+    }
+
+    void SetAlarmInputFrom24(string hhmm)
+    {
+        if (AlarmTimeInput == null || AlarmAmPmCombo == null) return;
+        if (!DateTime.TryParseExact(hhmm, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime time)) return;
+        _alarmAmPmComboInitialized = true;
+        if (_st.ClockUse24Hour)
+        {
+            AlarmTimeInput.Text = time.ToString("HH:mm", CultureInfo.InvariantCulture);
+            AlarmAmPmCombo.SelectedIndex = time.Hour >= 12 ? 1 : 0;
+        }
+        else
+        {
+            int hour12 = time.Hour % 12; if (hour12 == 0) hour12 = 12;
+            AlarmTimeInput.Text = $"{hour12}:{time.Minute:00}";
+            AlarmAmPmCombo.SelectedIndex = time.Hour >= 12 ? 1 : 0;
+        }
+    }
+
+    (int Hour24, int Minute) ParseAlarm24(string hhmm)
+    {
+        if (DateTime.TryParseExact(hhmm, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime t)) return (t.Hour, t.Minute);
+        return (7, 0);
+    }
+
+    void PositionClockCityPopup(ComboBox combo)
+    {
+        if (!combo.IsDropDownOpen || ClockWorldCard.ActualWidth <= 0 ||
+            combo.Template.FindName("PART_Popup", combo) is not System.Windows.Controls.Primitives.Popup popup)
+            return;
+
+        Point comboTop = combo.TranslatePoint(new Point(0, 0), ClockWorldCard);
+        double cardWidth = ClockWorldCard.ActualWidth;
+        double spaceAbove = Math.Max(0, comboTop.Y - 8);
+        double spaceBelow = Math.Max(0, ClockWorldCard.ActualHeight - comboTop.Y - combo.ActualHeight - 8);
+        bool placeAbove = spaceBelow < 110 && spaceAbove > spaceBelow;
+        combo.MaxDropDownHeight = Math.Max(0, Math.Min(145, (placeAbove ? spaceAbove : spaceBelow) - 4));
+        popup.Placement = placeAbove
+            ? System.Windows.Controls.Primitives.PlacementMode.Top
+            : System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        popup.VerticalOffset = 0;
+        if (popup.Child is not FrameworkElement popupContent) return;
+
+        double popupWidth = combo.ActualWidth;
+        var typeface = new Typeface(combo.FontFamily, combo.FontStyle, combo.FontWeight, combo.FontStretch);
+        double pixelsPerDip = VisualTreeHelper.GetDpi(combo).PixelsPerDip;
+        foreach (object item in combo.Items)
+        {
+            string label = item?.ToString() ?? "";
+            var measured = new FormattedText(label, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                typeface, Math.Max(combo.FontSize, 12.5), combo.Foreground, pixelsPerDip);
+            popupWidth = Math.Max(popupWidth, measured.WidthIncludingTrailingWhitespace + 30);
+        }
+        popupWidth = Math.Min(cardWidth - 28, Math.Ceiling(popupWidth));
+        popupContent.Width = popupWidth;
+        popupContent.MaxWidth = cardWidth - 28;
+        double popupLeft = Math.Clamp(comboTop.X, 0, Math.Max(0, cardWidth - popupWidth));
+        popup.HorizontalOffset = popupLeft - comboTop.X;
+    }
+
+    void ClockShowClocks_Click(object sender, RoutedEventArgs e) => ShowClockView(0);
+    void ClockShowCompare_Click(object sender, RoutedEventArgs e) => ShowClockView(1);
+    void ClockShowAlarms_Click(object sender, RoutedEventArgs e) => ShowClockView(2);
+
+    void ShowClockView(int view)
+    {
+        if (ClockAlarmsView == null) return;
+
+        // Switching tabs closes any open city dropdown and clears the search box.
+        _updatingClockSearch = true;
+        try
+        {
+            ClockCityCombo.IsDropDownOpen = false;
+            ClockCompareFromCombo.IsDropDownOpen = false;
+            ClockCompareToCombo.IsDropDownOpen = false;
+            if (_clockCityView != null) _clockCityView.Filter = null;
+            if (_clockCompareFromView != null) _clockCompareFromView.Filter = null;
+            if (_clockCompareToView != null) _clockCompareToView.Filter = null;
+        }
+        finally { _updatingClockSearch = false; }
+        SelectFirstWorldClockCity();
+
+        bool clocks = view == 0;
+        bool compare = view == 1;
+        bool alarms = view == 2;
+        ClockSectionTitle.Text = alarms ? "ALARMS" : compare ? "COMPARE" : "WORLD CLOCKS";
+        ClockCitySelector.Visibility = clocks ? Visibility.Visible : Visibility.Collapsed;
+        ClockComparePanel.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
+        ClockClocksView.Visibility = alarms ? Visibility.Collapsed : Visibility.Visible;
+        ClockAlarmsView.Visibility = alarms ? Visibility.Visible : Visibility.Collapsed;
+        ClockClocksButton.Background = clocks ? Br("#343640") : Br("#1C1E28");
+        ClockCompareButton.Background = compare ? Br("#343640") : Br("#1C1E28");
+        ClockAlarmsButton.Background = alarms ? Br("#343640") : Br("#1C1E28");
+        if (compare) BuildCompareRows(DateTimeOffset.Now);
+        else if (clocks) BuildWorldClockRows();
+    }
+    void InitializeAlarms()
+    {
+        _alarms.Clear();
+        LoadCustomRingtones();
+        PruneMissingCustomRingtones();
+        try
+        {
+            if (File.Exists(AlarmsFilePath))
+            {
+                List<AlarmEntry>? saved = System.Text.Json.JsonSerializer.Deserialize<List<AlarmEntry>>(File.ReadAllText(AlarmsFilePath));
+                if (saved != null)
+                    foreach (AlarmEntry alarm in saved)
+                    {
+                        if (!DateTime.TryParseExact(alarm.Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) alarm.Time = "07:00";
+                        if (string.IsNullOrWhiteSpace(alarm.Id)) alarm.Id = Guid.NewGuid().ToString("N");
+                        if (string.IsNullOrWhiteSpace(alarm.Label)) alarm.Label = "Alarm";
+                        if (string.IsNullOrWhiteSpace(alarm.Ringtone)) alarm.Ringtone = "Chime";
+                        _alarms.Add(alarm);
+                    }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Debug.WriteLine($"Alarm data load failed: {ex.Message}");
+        }
+        RefreshRingtoneCombos();
+        BuildAlarmRows();
+        UpdateClockFormatDisplay();
+    }
+
+    // ---------- Persisted custom ringtones (AppData\MyNotch\ringtones.json + ringtones\) ----------
+
+    void LoadCustomRingtones()
+    {
+        _customRingtones.Clear();
+        try
+        {
+            if (!File.Exists(CustomRingtonesFilePath)) return;
+            var saved = System.Text.Json.JsonSerializer.Deserialize<List<CustomRingtoneEntry>>(File.ReadAllText(CustomRingtonesFilePath));
+            if (saved == null) return;
+            foreach (CustomRingtoneEntry entry in saved)
+            {
+                if (entry == null || string.IsNullOrWhiteSpace(entry.Path)) continue;
+                if (_customRingtones.Any(e => e.Path.Equals(entry.Path, StringComparison.OrdinalIgnoreCase))) continue;
+                if (string.IsNullOrWhiteSpace(entry.Label)) entry.Label = Path.GetFileName(entry.Path);
+                _customRingtones.Add(entry);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Debug.WriteLine($"Custom ringtones load failed: {ex.Message}");
+        }
+    }
+
+    void SaveCustomRingtonesAtomic()
+    {
+        string? temporaryPath = null;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(CustomRingtonesFilePath)!);
+            temporaryPath = Path.Combine(Path.GetDirectoryName(CustomRingtonesFilePath)!, $"ringtones.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, System.Text.Json.JsonSerializer.Serialize(_customRingtones, AlarmJsonOptions));
+            if (File.Exists(CustomRingtonesFilePath)) File.Replace(temporaryPath, CustomRingtonesFilePath, null);
+            else File.Move(temporaryPath, CustomRingtonesFilePath);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Debug.WriteLine($"Custom ringtones save failed: {ex.Message}");
+        }
+        finally
+        {
+            if (temporaryPath != null) try { File.Delete(temporaryPath); } catch { }
+        }
+    }
+
+    bool IsSupportedRingtoneExtension(string path)
+    {
+        string ext = Path.GetExtension(path);
+        return new[] { ".wav", ".mp3", ".m4a" }.Contains(ext, StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Copies the chosen file into AppData\MyNotch\ringtones and registers it persistently.
+    string? RegisterCustomRingtone(string sourcePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath) || !IsSupportedRingtoneExtension(sourcePath)) return null;
+            Directory.CreateDirectory(CustomRingtonesDirectory);
+            string safeName = Path.GetFileName(sourcePath);
+            string dest = Path.Combine(CustomRingtonesDirectory, safeName);
+            // Copy if not already the same location; preserve the file if it already exists with same name.
+            if (!dest.Equals(sourcePath, StringComparison.OrdinalIgnoreCase))
+            {
+                int n = 1;
+                while (File.Exists(dest) && !FilesEqual(sourcePath, dest))
+                {
+                    string stem = Path.GetFileNameWithoutExtension(safeName);
+                    dest = Path.Combine(CustomRingtonesDirectory, $"{stem} ({n++}){Path.GetExtension(safeName)}");
+                }
+                if (!File.Exists(dest)) File.Copy(sourcePath, dest, overwrite: false);
+            }
+            if (!_customRingtones.Any(e => e.Path.Equals(dest, StringComparison.OrdinalIgnoreCase)))
+            {
+                _customRingtones.Add(new CustomRingtoneEntry { Label = Path.GetFileName(dest), Path = dest });
+                SaveCustomRingtonesAtomic();
+            }
+            return dest;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Debug.WriteLine($"Custom ringtone copy failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    static bool FilesEqual(string a, string b)
+    {
+        try
+        {
+            var fa = new FileInfo(a); var fb = new FileInfo(b);
+            return fa.Length == fb.Length;
+        }
+        catch { return false; }
+    }
+
+    void RemoveCustomRingtone(string path)
+    {
+        int removed = _customRingtones.RemoveAll(e => e.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0) return;
+        foreach (AlarmEntry alarm in _alarms.Where(a => a.Ringtone.Equals(path, StringComparison.OrdinalIgnoreCase)))
+            alarm.Ringtone = "Chime";
+        SaveCustomRingtonesAtomic();
+        SaveAlarms();
+        RefreshRingtoneCombos();
+        BuildAlarmRows();
+        UpdateAlarmAudio();
+    }
+
+    void PruneMissingCustomRingtones()
+    {
+        // Only drop entries whose copied file in AppData\MyNotch\ringtones has disappeared.
+        int removed = _customRingtones.RemoveAll(e => !File.Exists(e.Path));
+        if (removed == 0) return;
+        SaveCustomRingtonesAtomic();
+    }
+
+    List<RingtoneChoice> BuildRingtoneChoices(string? includeCurrent = null, bool includeBrowse = true)
+    {
+        var list = BuiltInRingtones.ToList();
+        foreach (CustomRingtoneEntry entry in _customRingtones)
+        {
+            string label = string.IsNullOrWhiteSpace(entry.Label) ? Path.GetFileName(entry.Path) : entry.Label;
+            if (!File.Exists(entry.Path)) label += " (missing)";
+            if (!list.Any(c => c.Source.Equals(entry.Path, StringComparison.OrdinalIgnoreCase)))
+                list.Add(new RingtoneChoice(label, entry.Path));
+        }
+        if (!string.IsNullOrWhiteSpace(includeCurrent) &&
+            !BuiltInRingtones.Any(item => item.Source.Equals(includeCurrent, StringComparison.OrdinalIgnoreCase)) &&
+            !list.Any(c => c.Source.Equals(includeCurrent, StringComparison.OrdinalIgnoreCase)))
+            list.Add(new RingtoneChoice(Path.GetFileName(includeCurrent) + (File.Exists(includeCurrent) ? "" : " (missing)"), includeCurrent));
+        if (includeBrowse) list.Add(new RingtoneChoice("Browse...", BrowseRingtoneSource));
+        return list;
+    }
+
+    void RefreshRingtoneCombos(string? topSelection = null)
+    {
+        if (ClockRingtoneCombo == null) return;
+        string selected = topSelection ?? (ClockRingtoneCombo.SelectedItem as RingtoneChoice)?.Source ?? "Chime";
+        var choices = BuildRingtoneChoices(includeCurrent: selected, includeBrowse: false);
+        ClockRingtoneCombo.ItemsSource = choices;
+        RingtoneChoice? match = choices.FirstOrDefault(c => c.Source.Equals(selected, StringComparison.OrdinalIgnoreCase));
+        ClockRingtoneCombo.SelectedItem = match ?? choices[0];
+    }
+
+    void SaveAlarms()
+    {
+        string? temporaryPath = null;
+        try
+        {
+            string directory = Path.GetDirectoryName(AlarmsFilePath)!;
+            Directory.CreateDirectory(directory);
+            temporaryPath = Path.Combine(directory, $"alarms.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, System.Text.Json.JsonSerializer.Serialize(_alarms, AlarmJsonOptions));
+            if (File.Exists(AlarmsFilePath)) File.Replace(temporaryPath, AlarmsFilePath, null);
+            else File.Move(temporaryPath, AlarmsFilePath);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Debug.WriteLine($"Alarm data save failed: {ex.Message}");
+        }
+        finally
+        {
+            if (temporaryPath != null)
+                try { File.Delete(temporaryPath); } catch { }
+        }
+    }
+
+    void BuildAlarmRows()
+    {
+        AlarmList.Children.Clear();
+        foreach (AlarmEntry alarm in _alarms.OrderBy(item => item.Time, StringComparer.Ordinal))
+        {
+            var card = new Border
+            {
+                Background = Br("#0D0E11"),
+                BorderBrush = Br("#1E2026"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 7, 8, 7),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_st.ClockUse24Hour ? 122 : 198) });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Time editing: non-editable Hour / Minute / AM-PM pickers (no free-text typing on existing alarms).
+            layout.Children.Add(BuildAlarmTimePicker(alarm));
+
+            var label = new TextBox { Text = alarm.Label, Tag = alarm.Id, Height = 28, Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(5, 0, 5, 0), ToolTip = "Alarm label" };
+            label.LostFocus += AlarmEdit_LostFocus;
+            label.KeyDown += AlarmEdit_KeyDown;
+            Grid.SetColumn(label, 1);
+            layout.Children.Add(label);
+            var enabled = new CheckBox { Content = "On", IsChecked = alarm.Enabled, Foreground = Br("#D7D8E0"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Tag = alarm.Id };
+            enabled.Checked += AlarmEnabled_Changed;
+            enabled.Unchecked += AlarmEnabled_Changed;
+            Grid.SetColumn(enabled, 2);
+            layout.Children.Add(enabled);
+            var sound = new CheckBox { Content = "Sound", IsChecked = alarm.SoundEnabled, Foreground = Br("#A3A5B1"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), Tag = alarm.Id };
+            sound.Checked += AlarmSound_Changed;
+            sound.Unchecked += AlarmSound_Changed;
+            Grid.SetColumn(sound, 3);
+            layout.Children.Add(sound);
+
+            var secondRow = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+            secondRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            secondRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var ringtone = new ComboBox
+            {
+                ItemsSource = BuildRingtoneChoices(alarm.Ringtone, includeBrowse: true),
+                Height = 28,
+                MaxDropDownHeight = 140,
+                SelectedValuePath = "Source",
+                SelectedValue = alarm.Ringtone,
+                Tag = alarm.Id,
+                ToolTip = "Alarm ringtone"
+            };
+            ringtone.SelectionChanged += AlarmRingtone_Changed;
+            secondRow.Children.Add(ringtone);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var delete = new Button { Content = "Delete", Tag = alarm.Id, Style = (Style)FindResource("Pill"), Padding = new Thickness(6, 3, 6, 3), FontSize = 10 };
+            delete.Click += AlarmDelete_Click;
+            actions.Children.Add(delete);
+            Grid.SetColumn(actions, 1);
+            secondRow.Children.Add(actions);
+            Grid.SetColumnSpan(secondRow, 4);
+            Grid.SetRow(secondRow, 1);
+            layout.Children.Add(secondRow);
+            card.Child = layout;
+            AlarmList.Children.Add(card);
+        }
+        if (_alarms.Count == 0)
+            AlarmList.Children.Add(new TextBlock { Text = "No alarms yet. Add one above.", Foreground = Br("#8C8E9A"), FontSize = 12, Margin = new Thickness(2, 8, 0, 0) });
+    }
+
+    // Builds the non-editable time picker for an existing alarm card:
+    // Hour combo + Minute combo + (12h mode only) AM/PM combo. Every change saves atomically.
+    StackPanel BuildAlarmTimePicker(AlarmEntry alarm)
+    {
+        var (hour24, minute) = ParseAlarm24(alarm.Time);
+        bool use24 = _st.ClockUse24Hour;
+        int hour12 = hour24 % 12; if (hour12 == 0) hour12 = 12;
+
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            var hourCombo = new ComboBox
+            {
+                Style = (Style)FindResource("CompactComboBox"),
+                Width = 56,
+                Height = 28,
+                MaxDropDownHeight = 180,
+                Tag = alarm.Id,
+                ToolTip = "Alarm hour"
+            };
+        if (use24) for (int h = 0; h < 24; h++) hourCombo.Items.Add(new ComboBoxItem { Content = h.ToString("00", CultureInfo.InvariantCulture) });
+        else for (int h = 1; h <= 12; h++) hourCombo.Items.Add(new ComboBoxItem { Content = h.ToString(CultureInfo.InvariantCulture) });
+        hourCombo.SelectedIndex = use24 ? hour24 : hour12 - 1;
+        panel.Children.Add(hourCombo);
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = ":",
+            Foreground = Br("#A3A5B1"),
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 2, 0),
+            IsHitTestVisible = false
+        });
+
+        var minuteCombo = new ComboBox
+        {
+            Style = (Style)FindResource("CompactComboBox"),
+            Width = 56,
+            Height = 28,
+            MaxDropDownHeight = 180,
+            Tag = alarm.Id,
+            ToolTip = "Alarm minute"
+        };
+        for (int m = 0; m < 60; m++) minuteCombo.Items.Add(new ComboBoxItem { Content = m.ToString("00", CultureInfo.InvariantCulture) });
+        minuteCombo.SelectedIndex = minute;
+        panel.Children.Add(minuteCombo);
+
+        ComboBox? ampmCombo = null;
+        if (!use24)
+        {
+            ampmCombo = new ComboBox
+            {
+                Style = (Style)FindResource("CompactComboBox"),
+                Width = 68,
+                MinWidth = 64,
+                Height = 28,
+                Margin = new Thickness(4, 0, 0, 0),
+                Tag = alarm.Id,
+                ToolTip = "AM / PM"
+            };
+            ampmCombo.Items.Add(new ComboBoxItem { Content = "AM" });
+            ampmCombo.Items.Add(new ComboBoxItem { Content = "PM" });
+            ampmCombo.SelectedIndex = hour24 >= 12 ? 1 : 0;
+            panel.Children.Add(ampmCombo);
+        }
+
+        // Apply the picked values to the alarm and persist atomically.
+        void Apply()
+        {
+            if (hourCombo.SelectedIndex < 0 || minuteCombo.SelectedIndex < 0) return;
+            int newHour24 = use24
+                ? hourCombo.SelectedIndex
+                : (hourCombo.SelectedIndex % 12) + ((ampmCombo?.SelectedIndex ?? 0) == 1 ? 12 : 0);
+            int newMinute = minuteCombo.SelectedIndex;
+            string newTime = $"{newHour24:00}:{newMinute:00}";
+            if (alarm.Time == newTime) return;
+            alarm.Time = newTime;
+            alarm.LastFiredLocalDate = null;
+            alarm.SnoozeUntilLocal = null;
+            SaveAlarms();
+            UpdateAlarmAudio();
+            // Re-sort the list so the card moves to its new chronological position.
+            BuildAlarmRows();
+        }
+
+        hourCombo.SelectionChanged += (_, _) => Apply();
+        minuteCombo.SelectionChanged += (_, _) => Apply();
+        if (ampmCombo != null) ampmCombo.SelectionChanged += (_, _) => Apply();
+
+        return panel;
+    }
+
+    void AlarmEdit_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        if (sender is TextBox tb) Keyboard.ClearFocus();
+        AlarmEdit_LostFocus(sender, new RoutedEventArgs());
+        e.Handled = true;
+    }
+
+    void AlarmAdd_Click(object sender, RoutedEventArgs e)
+    {
+        // Strictly validate the top input: 12h mode requires a valid 1..12 hour (with the AM/PM combo),
+        // 24h mode requires 0..23 hour. Anything else (e.g. "12:99", "abc", "25:00") is rejected.
+        if (!TryReadNewAlarmTime(out string normalized))
+        {
+            ShowBanner("Alarm time", 3, _st.ClockUse24Hour ? "Use HH:mm, for example 19:30" : "Use h:mm (1-12), for example 7:30", "⏰");
+            return;
+        }
+        _alarms.Add(new AlarmEntry
+        {
+            Time = normalized,
+            Label = string.IsNullOrWhiteSpace(AlarmLabelInput.Text) ? "Alarm" : AlarmLabelInput.Text.Trim(),
+            SoundEnabled = true,
+            Ringtone = (ClockRingtoneCombo.SelectedItem as RingtoneChoice)?.Source ?? "Chime"
+        });
+        SaveAlarms();
+        BuildAlarmRows();
+    }
+
+    bool TryReadNewAlarmTime(out string normalized)
+    {
+        normalized = "";
+        string text = (AlarmTimeInput?.Text ?? "").Trim();
+        var match = Regex.Match(text, @"^(\d{1,2})\s*[:.]\s*(\d{1,2})$");
+        if (!match.Success) return false;
+        if (!int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int hour)) return false;
+        if (!int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int minute)) return false;
+        if (minute is < 0 or > 59) return false;
+        int hour24;
+        if (_st.ClockUse24Hour)
+        {
+            if (hour is < 0 or > 23) return false;
+            hour24 = hour;
+        }
+        else
+        {
+            if (hour is < 1 or > 12) return false;
+            bool isPm = (AlarmAmPmCombo?.SelectedIndex ?? 1) == 1;
+            hour24 = (hour % 12) + (isPm ? 12 : 0);
+        }
+        normalized = $"{hour24:00}:{minute:00}";
+        return true;
+    }
+
+    // Restricts the top add-alarm time box to digits, one ":", and at most 5 characters.
+    void AlarmTimeInput_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (sender is not TextBox tb) return;
+        foreach (char c in e.Text)
+        {
+            if (!char.IsDigit(c) && c != ':') { e.Handled = true; return; }
+        }
+        string candidate = tb.Text.Remove(tb.SelectionStart, tb.SelectionLength).Insert(tb.SelectionStart, e.Text);
+        if (candidate.Length > 5 || candidate.Count(ch => ch == ':') > 1) e.Handled = true;
+    }
+
+    void AlarmTimeInput_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space) e.Handled = true;
+    }
+
+    AlarmEntry? FindAlarm(object? sender) => (sender as FrameworkElement)?.Tag is string id
+        ? _alarms.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+        : null;
+
+    void AlarmEdit_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (FindAlarm(sender) is not AlarmEntry alarm || sender is not TextBox textBox) return;
+        if (Equals(textBox.ToolTip, "Alarm label"))
+        {
+            string trimmed = string.IsNullOrWhiteSpace(textBox.Text) ? "Alarm" : textBox.Text.Trim();
+            if (alarm.Label != trimmed) { alarm.Label = trimmed; textBox.Text = trimmed; }
+        }
+        else return;
+        SaveAlarms();
+        UpdateAlarmAudio();
+    }
+
+    void AlarmEnabled_Changed(object sender, RoutedEventArgs e)
+    {
+        if (FindAlarm(sender) is not AlarmEntry alarm || sender is not CheckBox checkBox) return;
+        alarm.Enabled = checkBox.IsChecked == true;
+        if (!alarm.Enabled)
+        {
+            _ringingAlarms.Remove(alarm.Id);
+            alarm.SnoozeUntilLocal = null;
+        }
+        SaveAlarms();
+        UpdateAlarmAudio();
+        BuildAlarmRows();
+    }
+
+    void AlarmSound_Changed(object sender, RoutedEventArgs e)
+    {
+        if (FindAlarm(sender) is not AlarmEntry alarm || sender is not CheckBox checkBox) return;
+        alarm.SoundEnabled = checkBox.IsChecked == true;
+        if (alarm.SoundEnabled) _failedRingtoneAlarmIds.Remove(alarm.Id);
+        SaveAlarms();
+        UpdateAlarmAudio();
+    }
+
+    void AlarmRingtone_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox combo || FindAlarm(sender) is not AlarmEntry alarm || combo.SelectedItem is not RingtoneChoice choice) return;
+        if (choice.Source == BrowseRingtoneSource)
+        {
+            string? picked = BrowseForRingtone();
+            if (picked != null)
+            {
+                string? copied = RegisterCustomRingtone(picked);
+                if (copied != null)
+                {
+                    alarm.Ringtone = copied;
+                    _failedRingtoneAlarmIds.Remove(alarm.Id);
+                    RefreshRingtoneCombos();
+                    SaveAlarms();
+                    UpdateAlarmAudio();
+                }
+            }
+            BuildAlarmRows();
+            return;
+        }
+        // "(missing)" entries are handled gracefully: fall back to Chime and clean the combo.
+        if (choice.Label.EndsWith("(missing)", StringComparison.OrdinalIgnoreCase))
+        {
+            alarm.Ringtone = "Chime";
+            _failedRingtoneAlarmIds.Remove(alarm.Id);
+            SaveAlarms();
+            UpdateAlarmAudio();
+            BuildAlarmRows();
+            return;
+        }
+        alarm.Ringtone = choice.Source;
+        _failedRingtoneAlarmIds.Remove(alarm.Id);
+        SaveAlarms();
+        UpdateAlarmAudio();
+    }
+
+    void BrowseRingtone_Click(object sender, RoutedEventArgs e)
+    {
+        string? picked = BrowseForRingtone();
+        if (picked == null) return;
+        string? copied = RegisterCustomRingtone(picked);
+        if (copied == null)
+        {
+            ShowBanner("Ringtone", 3, "Could not add that audio file", "♪");
+            return;
+        }
+        RefreshRingtoneCombos(topSelection: copied);
+        BuildAlarmRows();
+    }
+
+    string? BrowseForRingtone()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose an alarm ringtone",
+            Filter = "Audio files (*.wav;*.mp3;*.m4a)|*.wav;*.mp3;*.m4a",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    void TestRingtone_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ringingAlarms.Count > 0)
+        {
+            ShowBanner("Alarm is ringing", 3, "Turn the alarm Off or Delete it before testing a ringtone", "♪");
+            return;
+        }
+        if (ClockRingtoneCombo.SelectedItem is not RingtoneChoice choice) return;
+        StartAlarmAudio(choice.Source, null, test: true);
+    }
+
+    void UpdateAlarmAudio()
+    {
+        AlarmEntry? active = _alarms.FirstOrDefault(alarm => _ringingAlarms.Contains(alarm.Id) && alarm.Enabled && alarm.SoundEnabled && !_failedRingtoneAlarmIds.Contains(alarm.Id));
+        if (active != null)
+        {
+            if (_playingAlarmId == active.Id && !_alarmRingtoneTestActive &&
+                string.Equals(_playingRingtoneSource, active.Ringtone, StringComparison.OrdinalIgnoreCase)) return;
+            StartAlarmAudio(active.Ringtone, active.Id, test: false);
+        }
+        else if (_playingAlarmId != null)
+            StopAlarmAudio(closePlayer: true);
+    }
+
+    void StartAlarmAudio(string ringtone, string? alarmId, bool test)
+    {
+        string? path = ResolveRingtonePath(ringtone);
+        if (path == null)
+        {
+            if (!test && alarmId != null) _failedRingtoneAlarmIds.Add(alarmId);
+            if (!test) StopAlarmAudio(closePlayer: true);
+            if (test) ShowBanner("Ringtone unavailable", 4, "Choose a supported WAV, MP3, or M4A file", "♪");
+            return;
+        }
+        StopAlarmAudio(closePlayer: true);
+        _playingAlarmId = alarmId;
+        _playingRingtoneSource = ringtone;
+        _alarmRingtoneTestActive = test;
+        try
+        {
+            _alarmAudio.Volume = 0.85;
+            _alarmAudio.Open(new Uri(path, UriKind.Absolute));
+            if (test)
+            {
+                _alarmAudioTestTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _alarmAudioTestTimer.Tick += (_, _) => StopAlarmAudio(closePlayer: true);
+                _alarmAudioTestTimer.Start();
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!test && alarmId != null) _failedRingtoneAlarmIds.Add(alarmId);
+            StopAlarmAudio(closePlayer: true);
+            if (test) ShowBanner("Ringtone unavailable", 4, ex.Message, "♪");
+        }
+    }
+
+    string? ResolveRingtonePath(string ringtone)
+    {
+        if (BuiltInRingtones.Any(item => item.Source.Equals(ringtone, StringComparison.OrdinalIgnoreCase)))
+            return EnsureBuiltInRingtone(ringtone);
+        string extension = Path.GetExtension(ringtone);
+        return File.Exists(ringtone) && extension is not null &&
+               new[] { ".wav", ".mp3", ".m4a" }.Contains(extension, StringComparer.OrdinalIgnoreCase)
+            ? ringtone
+            : null;
+    }
+
+    static string? EnsureBuiltInRingtone(string name)
+    {
+        try
+        {
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "ringtones");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, $"{name.Replace(' ', '-')}.wav");
+            if (File.Exists(path)) return path;
+
+            (double Frequency, int DurationMs)[] notes = name switch
+            {
+                "Digital" => new[] { (1046.50, 110), (0.0, 65), (1318.51, 110), (0.0, 65), (1567.98, 220), (0.0, 120) },
+                "Gentle Bell" => new[] { (523.25, 350), (659.25, 420), (783.99, 650), (0.0, 180) },
+                _ => new[] { (659.25, 240), (783.99, 300), (1046.50, 550), (0.0, 180) }
+            };
+            const int sampleRate = 22050;
+            var samples = new List<short>();
+            foreach (var (frequency, durationMs) in notes)
+            {
+                int frames = sampleRate * durationMs / 1000;
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    double envelope = frequency <= 0 ? 0 : Math.Min(1, frame / (sampleRate * 0.015)) * Math.Exp(-2.4 * frame / frames);
+                    double wave = frequency <= 0 ? 0 : Math.Sin(2 * Math.PI * frequency * frame / sampleRate);
+                    samples.Add((short)(wave * envelope * 14000));
+                }
+            }
+            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+            using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: false);
+            int dataLength = samples.Count * sizeof(short);
+            writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+            writer.Write(36 + dataLength);
+            writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)1);
+            writer.Write(sampleRate);
+            writer.Write(sampleRate * sizeof(short));
+            writer.Write((short)sizeof(short));
+            writer.Write((short)16);
+            writer.Write(Encoding.ASCII.GetBytes("data"));
+            writer.Write(dataLength);
+            foreach (short sample in samples) writer.Write(sample);
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Debug.WriteLine($"Could not create built-in ringtone: {ex.Message}");
+            return null;
+        }
+    }
+
+    void AlarmAudio_MediaOpened(object? sender, EventArgs e)
+    {
+        if (_alarmRingtoneTestActive || (_playingAlarmId != null && _ringingAlarms.Contains(_playingAlarmId)))
+            _alarmAudio.Play();
+    }
+
+    void AlarmAudio_MediaEnded(object? sender, EventArgs e)
+    {
+        if (_alarmRingtoneTestActive)
+        {
+            StopAlarmAudio(closePlayer: true);
+            return;
+        }
+        if (_playingAlarmId != null && _ringingAlarms.Contains(_playingAlarmId))
+        {
+            _alarmAudio.Position = TimeSpan.Zero;
+            _alarmAudio.Play();
+        }
+    }
+
+    void AlarmAudio_MediaFailed(object? sender, ExceptionEventArgs e)
+    {
+        bool wasTest = _alarmRingtoneTestActive;
+        if (!wasTest && _playingAlarmId != null) _failedRingtoneAlarmIds.Add(_playingAlarmId);
+        StopAlarmAudio(closePlayer: true);
+        if (wasTest) ShowBanner("Ringtone playback failed", 4, e.ErrorException.Message, "♪");
+    }
+
+    void StopAlarmAudio(bool closePlayer = false)
+    {
+        _alarmAudioTestTimer?.Stop();
+        _alarmAudioTestTimer = null;
+        _alarmRingtoneTestActive = false;
+        _playingAlarmId = null;
+        _playingRingtoneSource = null;
+        try
+        {
+            _alarmAudio.Stop();
+            if (closePlayer) _alarmAudio.Close();
+        }
+        catch { }
+    }
+
+    void AlarmDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (FindAlarm(sender) is not AlarmEntry alarm) return;
+        _ringingAlarms.Remove(alarm.Id);
+        _failedRingtoneAlarmIds.Remove(alarm.Id);
+        // If this alarm was the sole user of a custom ringtone, drop the ringtone from the saved list.
+        string ringtone = alarm.Ringtone;
+        _alarms.Remove(alarm);
+        bool isCustom = !BuiltInRingtones.Any(r => r.Source.Equals(ringtone, StringComparison.OrdinalIgnoreCase));
+        if (isCustom && !_alarms.Any(a => a.Ringtone.Equals(ringtone, StringComparison.OrdinalIgnoreCase)))
+        {
+            RemoveCustomRingtone(ringtone);
+            return;
+        }
+        SaveAlarms();
+        BuildAlarmRows();
+        UpdateAlarmAudio();
+    }
+
+    void CheckAlarms()
+    {
+        if (_alarms.Count == 0) return;
+        DateTime now = DateTime.Now;
+        bool changed = false;
+        foreach (AlarmEntry alarm in _alarms.Where(item => item.Enabled).ToArray())
+        {
+            bool snoozedDue = alarm.SnoozeUntilLocal is DateTime snoozeUntil && now >= snoozeUntil;
+            if (alarm.SnoozeUntilLocal is DateTime pending && now < pending) continue;
+            bool scheduledNow = alarm.LastFiredLocalDate?.Date != now.Date && alarm.Time == now.ToString("HH:mm", CultureInfo.InvariantCulture);
+            if (!snoozedDue && !scheduledNow) continue;
+            alarm.SnoozeUntilLocal = null;
+            if (scheduledNow) alarm.LastFiredLocalDate = now.Date;
+            _ringingAlarms.Add(alarm.Id);
+            ShowToast("⏰", alarm.Label, snoozedDue ? "Snoozed alarm" : "Alarm", 10);
+            changed = true;
+        }
+        if (changed)
+        {
+            SaveAlarms();
+            BuildAlarmRows();
+        }
+        UpdateAlarmAudio();
+    }
     async void BtRefresh_Click(object sender, RoutedEventArgs e)
     {
         BtText.Text = "Reading...";
