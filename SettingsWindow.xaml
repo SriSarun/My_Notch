@@ -266,6 +266,16 @@
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
+                                    <TextBlock Text="Window mode" FontSize="15" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Notch overlay floats at the top of the screen. Desktop window runs as a normal taskbar app with resize, snap and minimize." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="ModeNotchBtn" Style="{StaticResource ActionButton}" Content="Notch overlay" Click="ModeNotch_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="ModeDesktopBtn" Style="{StaticResource ActionButton}" Content="Desktop window" Click="ModeDesktop_Click" Margin="0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
                                     <TextBlock Text="Windows notifications" FontSize="15" FontWeight="SemiBold"/>
                                     <TextBlock Text="Show Windows notifications in the notch. Windows may ask for permission." Foreground="#929298" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,12"/>
                                     <Button x:Name="NotificationsActionBtn" Style="{StaticResource ActionButton}" Content="Enable Windows notifications" Click="EnableNotifications_Click" HorizontalAlignment="Left" Margin="0"/>

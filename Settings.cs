@@ -1,6 +1,7 @@
 namespace MyNotch;
 
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 public class LaunchItem
 {
@@ -15,6 +16,52 @@ public class EventItem
     public DateTime When { get; set; }
     public bool Done { get; set; }
     public override string ToString() => $"{When:dd MMM HH:mm}  {Text}";
+
+    [JsonIgnore]
+    public DateTime EffectiveWhen => When.Kind == DateTimeKind.Utc ? When.ToLocalTime() : When;
+
+    public EventItem ToLocalStorage() => new()
+    {
+        Text = Text,
+        When = EffectiveWhen,
+        Done = Done
+    };
+}
+
+/// <summary>Row model for the Focus &amp; Time reminders side list (time remaining updates live).</summary>
+public sealed class ReminderRow : System.ComponentModel.INotifyPropertyChanged
+{
+    public EventItem Item { get; }
+
+    public ReminderRow(EventItem item) => Item = item;
+
+    public string Text => Item.Text;
+    public bool Done => Item.Done;
+    public string WhenText => Item.EffectiveWhen.ToString("ddd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+    public string RemainingText => FormatRemaining(Item.Done, Item.EffectiveWhen, DateTime.Now);
+    public string StatusLine => $"{RemainingText} · {WhenText}";
+    public string ToggleLabel => Done ? "Restore" : "Done";
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>Re-notifies the time-dependent bindings (called once per second by the slow tick).</summary>
+    public void Refresh()
+    {
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(RemainingText)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(WhenText)));
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(StatusLine)));
+    }
+
+    public static string FormatRemaining(bool done, DateTime when, DateTime now)
+    {
+        if (done) return "Done";
+        TimeSpan span = when - now;
+        if (span.TotalSeconds <= 0) return "Due now";
+        if (span.TotalDays >= 1) return $"{(int)span.TotalDays}d {span.Hours}h";
+        if (span.TotalHours >= 1) return $"{(int)span.TotalHours}h {span.Minutes}m";
+        if (span.TotalMinutes >= 1) return $"{(int)span.TotalMinutes}m {span.Seconds:00}s";
+        return $"{Math.Max(0, span.Seconds)}s";
+    }
 }
 
 public sealed class UnitConversionRecent
@@ -76,6 +123,13 @@ public class Settings
     public int AnimationSpeed { get; set; } = 1;
 
     public string VisibilityMode { get; set; } = "Smart";
+    public string WindowMode { get; set; } = "Notch";
+    public double? DesktopLeft { get; set; }
+    public double? DesktopTop { get; set; }
+    public double? DesktopWidth { get; set; }
+    public double? DesktopHeight { get; set; }
+    public bool DesktopMaximized { get; set; }
+    public bool TrayHintShown { get; set; }
     public string NotchStyle { get; set; } = "Notch";
     public bool EnableAnimations { get; set; } = true;
     public bool ShowToastIcons { get; set; } = true;
@@ -113,6 +167,7 @@ public class Settings
             settings.WeatherPinnedCities.RemoveAll(string.IsNullOrWhiteSpace);
             settings.WorldClockIds ??= new List<string>();
             settings.WorldClockCities ??= new List<WorldClockCity>();
+            if (settings.WindowMode is not ("Notch" or "Desktop")) settings.WindowMode = "Notch";
             return settings;
         }
         catch (FileNotFoundException)
@@ -183,4 +238,7 @@ public class Settings
 
     internal static void LogClipboardError(string operation, Exception exception) =>
         LogPersistenceError($"clipboard {operation}", exception);
+
+    internal static void LogStartupError(string operation, Exception exception) =>
+        LogPersistenceError($"startup {operation}", exception);
 }

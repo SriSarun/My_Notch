@@ -62,3 +62,4 @@ C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.pdb
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\Microsoft.Windows.SDK.NET.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\WinRT.Runtime.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\Debug\net10.0-windows10.0.19041.0\App.baml

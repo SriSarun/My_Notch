@@ -208,6 +208,21 @@ public partial class SettingsWindow : Window
 
     void Done_Click(object sender, RoutedEventArgs e) => Close();
 
+    void ModeNotch_Click(object sender, RoutedEventArgs e) => ApplyWindowMode("Notch");
+    void ModeDesktop_Click(object sender, RoutedEventArgs e) => ApplyWindowMode("Desktop");
+
+    void ApplyWindowMode(string mode)
+    {
+        _settings.WindowMode = mode;
+        _settings.Save();
+        // Let the modal dialog finish closing (it owns the main window) before the main
+        // window is recreated for the new chrome.
+        Close();
+        if (Application.Current is App app)
+            app.Dispatcher.BeginInvoke(new Action(app.ReloadMainWindow),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
     void ResetPosition_Click(object sender, RoutedEventArgs e) => _resetPosition();
 
     void Exit_Click(object sender, RoutedEventArgs e) => _exitApp();

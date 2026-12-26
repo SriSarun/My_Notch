@@ -109,6 +109,25 @@ if (-not (Test-Path -LiteralPath $exePath)) {
     throw "Publish completed but '$exePath' was not found."
 }
 
+# Record the local build in version.json so update-mynotch.ps1 can compare it with GitHub.
+$commit = ''
+try { $commit = (& git -C $RepoRoot rev-parse --short HEAD 2>$null | Out-String).Trim() } catch { }
+$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
+$localVersion = if ($commit) { "local-$commit-$stamp" } else { "local-$stamp" }
+$versionDoc = [ordered]@{
+    version    = $localVersion
+    commit     = $commit
+    source     = 'local-publish'
+    builtUtc   = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+$versionDoc | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $installDir 'version.json') -Encoding UTF8
+
+# Keep the logon wrapper next to the published exe so the scheduled task never depends on the repo.
+$wrapperSource = Join-Path $RepoRoot 'scripts\start-mynotch.ps1'
+if (Test-Path -LiteralPath $wrapperSource) {
+    Copy-Item -LiteralPath $wrapperSource -Destination (Join-Path $installDir 'start-mynotch.ps1') -Force
+}
+
 Write-Host "Publish succeeded: $exePath"
 
 if ($NoStart) {

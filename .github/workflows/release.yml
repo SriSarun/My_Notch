@@ -40,20 +40,57 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path publish/* -DestinationPath MyNotch-win-x64.zip -Force
 
-      - name: Upload build artifact
+      - name: Write version.json + SHA256 checksum
+        shell: pwsh
+        run: |
+          $sha = (Get-FileHash -Algorithm SHA256 -Path MyNotch-win-x64.zip).Hash.ToLowerInvariant()
+          "$sha  MyNotch-win-x64.zip" | Set-Content -Encoding ASCII MyNotch-win-x64.zip.sha256
+          $version = [ordered]@{
+            version    = "build-${{ github.run_number }}"
+            commit     = "${{ github.sha }}"
+            tag        = "latest"
+            asset      = "MyNotch-win-x64.zip"
+            sha256     = $sha
+            builtUtc   = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          }
+          $version | ConvertTo-Json | Set-Content -Encoding UTF8 version.json
+          Get-Content version.json
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MyNotch-win-x64
-          path: MyNotch-win-x64.zip
+          path: |
+            MyNotch-win-x64.zip
+            MyNotch-win-x64.zip.sha256
+            version.json
           if-no-files-found: error
 
+      # Every push to main updates the rolling "latest" release + a per-build tag.
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "build-${{ github.run_number }}"
-          gh release create $tag MyNotch-win-x64.zip `
+          $assets = @('MyNotch-win-x64.zip', 'MyNotch-win-x64.zip.sha256', 'version.json')
+
+          # Per-build release for history / pinning.
+          gh release create $tag @assets `
             --title "MyNotch $tag" `
             --notes "Automated release from commit ${{ github.sha }} on main." `
             --target "${{ github.sha }}"
+
+          # Rolling "latest" release that scripts/update-mynotch.ps1 reads by default.
+          $exists = gh release view latest --json tagName -q .tagName 2>$null
+          if ($LASTEXITCODE -ne 0 -or -not $exists) {
+            gh release create latest @assets `
+              --title "MyNotch latest (main)" `
+              --notes "Rolling latest build from main (commit ${{ github.sha }})." `
+              --prerelease `
+              --target "${{ github.sha }}"
+          } else {
+            gh release edit latest --title "MyNotch latest (main)" `
+              --notes "Rolling latest build from main (commit ${{ github.sha }})."
+            gh release upload latest @assets --clobber
+          }

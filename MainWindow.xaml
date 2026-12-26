@@ -58,6 +58,33 @@
 			<Setter Property="SnapsToDevicePixels" Value="True"/>
 			<Setter Property="UseLayoutRounding" Value="True"/>
 		</Style>
+			<Style x:Key="Chip" TargetType="Button">
+			<Setter Property="Foreground" Value="#C9CBD4"/>
+			<Setter Property="Background" Value="#15161B"/>
+			<Setter Property="BorderBrush" Value="#1E2026"/>
+			<Setter Property="BorderThickness" Value="1"/>
+			<Setter Property="Padding" Value="8,3"/>
+			<Setter Property="Margin" Value="0,0,4,4"/>
+			<Setter Property="FontSize" Value="11.5"/>
+			<Setter Property="FontWeight" Value="SemiBold"/>
+			<Setter Property="Cursor" Value="Hand"/>
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="Button">
+						<Border x:Name="cb" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+								BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="11" Padding="{TemplateBinding Padding}">
+							<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+						</Border>
+						<ControlTemplate.Triggers>
+							<Trigger Property="IsMouseOver" Value="True">
+								<Setter TargetName="cb" Property="Background" Value="#242630"/>
+								<Setter Property="Foreground" Value="#FFFFFF"/>
+							</Trigger>
+						</ControlTemplate.Triggers>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
 		<Style x:Key="Pill" TargetType="Button">
 			<Setter Property="Foreground" Value="#E6E7EE"/>
 			<Setter Property="Background" Value="#1A1B22"/>
@@ -75,10 +102,19 @@
 							<Trigger Property="IsMouseOver" Value="True">
 								<Setter TargetName="b" Property="Opacity" Value="0.8"/>
 							</Trigger>
+							<Trigger Property="IsEnabled" Value="False">
+								<Setter Property="Opacity" Value="0.4"/>
+								<Setter Property="Cursor" Value="Arrow"/>
+							</Trigger>
 						</ControlTemplate.Triggers>
 					</ControlTemplate>
 				</Setter.Value>
 			</Setter>
+		</Style>
+		<Style x:Key="PillPrimary" TargetType="Button" BasedOn="{StaticResource Pill}">
+			<Setter Property="Background" Value="#FFFFFF"/>
+			<Setter Property="Foreground" Value="#09090B"/>
+			<Setter Property="FontWeight" Value="SemiBold"/>
 		</Style>
 		<Style x:Key="HeaderBtn" TargetType="Button">
 			<Setter Property="Background" Value="Transparent"/>
@@ -507,8 +543,11 @@
 		</Style>
 	</Window.Resources>
 
+	<Grid x:Name="Root">
+	<Border x:Name="DesktopBackdrop" Visibility="Collapsed" Background="#0D0E11" IsHitTestVisible="True"/>
 	<Border x:Name="Notch" Width="180" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top"
             Background="{x:Null}" ClipToBounds="False" SizeChanged="Notch_SizeChanged"
+            PreviewKeyDown="Notch_PreviewKeyDown"
             PreviewMouseLeftButtonDown="Position_MouseDown" PreviewMouseMove="Position_MouseMove"
             PreviewMouseLeftButtonUp="Position_MouseUp" LostMouseCapture="Position_LostMouseCapture"
             RenderTransformOrigin="0.5,0" AllowDrop="True"
@@ -591,6 +630,7 @@
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
 						</Border>
 						<Rectangle Width="1" Height="14" Fill="#27272A" Margin="0,0,8,0"/>
+						<Button x:Name="LayoutToggleBtn" Content="&#xE7F4;" ToolTip="Switch to Desktop window mode" Style="{StaticResource HeaderBtn}" Click="LayoutToggle_Click"/>
 						<Button Content="&#xE7C3;" ToolTip="Open Snipping Tool" Style="{StaticResource HeaderBtn}" Click="HeaderSnipping_Click"/>
 						<Button Content="&#xE8D2;" ToolTip="Copy screen text (OCR)" Style="{StaticResource HeaderBtn}" Click="Ocr_Click"/>
 						<Button x:Name="PinBtn" ToolTip="Pin Notch" Style="{StaticResource HeaderBtn}" Click="Pin_Click">
@@ -1090,58 +1130,155 @@
 						</Border>
 					</Grid>
 
-					<!-- TIME -->
+							<!-- TIME -->
 					<Grid x:Name="TabTime" Visibility="Collapsed">
 						<Grid.ColumnDefinitions>
-							<ColumnDefinition Width="1*"/>
-							<ColumnDefinition Width="1.4*"/>
-							<ColumnDefinition Width="1*"/>
+							<ColumnDefinition Width="*"/>
+							<ColumnDefinition Width="*"/>
+							<ColumnDefinition Width="*"/>
 						</Grid.ColumnDefinitions>
-						<Border Grid.Column="0" Style="{StaticResource Card}">
+						<!-- Column 1: Focus timer -->
+						<Border Grid.Column="0" Style="{StaticResource Card}" Padding="10">
 							<StackPanel>
-								<TextBlock Text="Timer" Foreground="#A3A5B1"/>
+								<Grid Margin="0,0,0,2">
+									<TextBlock Text="Focus timer" Foreground="#A3A5B1" VerticalAlignment="Center"/>
+									<Border x:Name="TimerStatusBadge" HorizontalAlignment="Right" Background="#15161B" BorderBrush="#1E2026"
+											BorderThickness="1" CornerRadius="9" Padding="6,2">
+										<StackPanel Orientation="Horizontal">
+											<Ellipse x:Name="TimerStatusDot" Width="6" Height="6" Fill="#6B6E7A" VerticalAlignment="Center" Margin="0,0,4,0"/>
+											<TextBlock x:Name="TimerStatusText" Text="Idle" FontSize="10" FontWeight="SemiBold" Foreground="#A3A5B1"/>
+										</StackPanel>
+									</Border>
+								</Grid>
 								<TextBlock x:Name="TimerText" Text="--:--" FontSize="32" FontWeight="Bold" Margin="0,4,0,8"/>
 								<StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-									<TextBox x:Name="TimerMin" Text="10" Width="40" Margin="0,0,6,0"/>
+									<TextBox x:Name="TimerMin" Text="10" Width="40" Margin="0,0,6,0" ToolTip="Minutes" HorizontalContentAlignment="Center"/>
 									<TextBlock Text="minutes" VerticalAlignment="Center"/>
 								</StackPanel>
-								<WrapPanel>
-									<Button Style="{StaticResource Pill}" Content="Start" Click="TimerStart_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Pomodoro" Click="TimerPomo_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Stop" Click="TimerStop_Click"/>
+								<WrapPanel Margin="0,0,0,2">
+									<Button Style="{StaticResource Chip}" Content="10m" Click="TimerPreset_Click" Tag="10" ToolTip="Set 10 minutes"/>
+									<Button Style="{StaticResource Chip}" Content="25m" Click="TimerPreset_Click" Tag="25" ToolTip="Set 25 minutes"/>
+									<Button Style="{StaticResource Chip}" Content="45m" Click="TimerPreset_Click" Tag="45" ToolTip="Set 45 minutes"/>
 								</WrapPanel>
+								<UniformGrid Columns="3" Margin="0,0,0,4">
+									<Button x:Name="TimerStartBtn" Style="{StaticResource Pill}" Content="Start" Click="TimerStart_Click" Padding="4,5" FontSize="12.5"/>
+									<Button x:Name="TimerPauseBtn" Style="{StaticResource Pill}" Content="Pause" Click="TimerPause_Click" IsEnabled="False" Padding="4,5" FontSize="12.5"/>
+									<Button Style="{StaticResource Pill}" Content="Stop" Click="TimerStop_Click" Padding="4,5" FontSize="12.5"/>
+								</UniformGrid>
+								<UniformGrid Columns="2">
+									<Button Style="{StaticResource Pill}" Content="Pomodoro" Click="TimerPomo_Click" Padding="4,5" FontSize="12.5"/>
+									<Button Style="{StaticResource Pill}" Content="Reset" Click="TimerReset_Click" Padding="4,5" FontSize="12.5"/>
+								</UniformGrid>
 							</StackPanel>
 						</Border>
-						<Border Grid.Column="1" Style="{StaticResource Card}">
+						<!-- Column 2: Quick reminder or note -->
+						<Border Grid.Column="1" Style="{StaticResource Card}" Padding="10">
+							<StackPanel>
+								<Grid Margin="0,0,0,4">
+									<TextBlock Text="Reminders and events" Foreground="#A3A5B1" VerticalAlignment="Center" FontSize="13"/>
+									<TextBlock x:Name="ReminderCountText" Text="" Foreground="#8C8E9A" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+								</Grid>
+								<TextBlock Text="Quick reminder or note" Foreground="#8C8E9A" FontSize="11" Margin="0,0,0,3" TextTrimming="CharacterEllipsis"/>
+								<Border Background="#1A1B22" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="10"
+										x:Name="EventTextBoxBorder">
+									<Grid>
+										<TextBox x:Name="EventText" Background="Transparent" BorderThickness="0" Padding="8,6"
+												 AcceptsReturn="True" TextWrapping="Wrap" Height="68" VerticalScrollBarVisibility="Auto"
+												 TextChanged="EventText_Changed" GotKeyboardFocus="EventText_FocusChanged" LostKeyboardFocus="EventText_FocusChanged"
+												 PreviewKeyDown="EventText_PreviewKeyDown"
+												 ToolTip="Type a reminder or note, then press Enter or Add (Shift+Enter for a new line)"/>
+										<TextBlock x:Name="EventTextHint" Text="Type a note or reminder…" Foreground="#6F727E" FontSize="12.5"
+												   Margin="9,7,8,0" TextWrapping="Wrap" VerticalAlignment="Top" IsHitTestVisible="False"/>
+									</Grid>
+								</Border>
+								<Grid Margin="0,6,0,4">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="82"/>
+									</Grid.ColumnDefinitions>
+									<TextBlock Text="In" Foreground="#8C8E9A" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,6,0"/>
+									<TextBox x:Name="EventWhen" Grid.Column="1" Text="15" Width="82" HorizontalAlignment="Left" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+												 TextChanged="EventWhen_TextChanged"
+												 ToolTip="Minutes from now (15) or a date and time (2026-12-25 09:00)"/>
+								</Grid>
+								<WrapPanel Margin="0,0,0,2">
+									<Button Style="{StaticResource Chip}" Content="+15m" Click="EventQuick_Click" Tag="15" ToolTip="Add a reminder in 15 minutes"/>
+									<Button Style="{StaticResource Chip}" Content="+30m" Click="EventQuick_Click" Tag="30" ToolTip="Add a reminder in 30 minutes"/>
+								</WrapPanel>
+								<TextBlock x:Name="EventStatusText" Text="" Foreground="#A1A1AA" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"/>
+								<Button x:Name="ReminderAddBtn" Style="{StaticResource PillPrimary}" Content="Add" Click="EventAdd_Click" ToolTip="Add reminder (Enter)" Margin="0,2,0,0" Padding="4,5" FontSize="12.5"/>
+							</StackPanel>
+						</Border>
+						<!-- Column 3: Scheduled reminders list -->
+						<Border Grid.Column="2" Style="{StaticResource Card}" Padding="10">
 							<Grid>
 								<Grid.RowDefinitions>
 									<RowDefinition Height="Auto"/>
 									<RowDefinition Height="*"/>
-									<RowDefinition Height="Auto"/>
 								</Grid.RowDefinitions>
-								<TextBlock Text="Reminders and events" Foreground="#A3A5B1" Margin="0,0,0,6"/>
-								<ListBox x:Name="EventList" Grid.Row="1"/>
-								<StackPanel Grid.Row="2" Margin="0,6,0,0">
-									<TextBox x:Name="EventText" Margin="0,0,0,4" ToolTip="What to remember"/>
-									<TextBox x:Name="EventWhen" Text="15" Margin="0,0,0,4" ToolTip="Minutes from now (15) or date and time (2026-12-25 09:00)"/>
-									<StackPanel Orientation="Horizontal">
-										<Button Style="{StaticResource Pill}" Content="Add" Click="EventAdd_Click"/>
-										<Button Style="{StaticResource Pill}" Content="Delete" Click="EventDel_Click"/>
-									</StackPanel>
-								</StackPanel>
+								<Grid Margin="0,0,0,4">
+									<TextBlock Text="SCHEDULED" Style="{StaticResource Cap}" FontSize="11" Margin="0" VerticalAlignment="Center"/>
+									<TextBlock x:Name="ReminderSummaryText" Text="" Foreground="#8C8E9A" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+								</Grid>
+								<Border Grid.Row="1" Background="#15161B" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="10" Padding="3" MinHeight="120">
+									<Grid>
+										<ListBox x:Name="EventList" Background="Transparent" SelectionChanged="EventList_SelectionChanged"
+												 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+												 ScrollViewer.VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+											<ListBox.ItemContainerStyle>
+												<Style TargetType="ListBoxItem">
+													<Setter Property="Background" Value="Transparent"/>
+													<Setter Property="BorderThickness" Value="0"/>
+													<Setter Property="Padding" Value="0"/>
+													<Setter Property="Margin" Value="0,0,0,3"/>
+													<Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+													<Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+													<Setter Property="Template">
+														<Setter.Value>
+															<ControlTemplate TargetType="ListBoxItem">
+																<ContentPresenter/>
+															</ControlTemplate>
+														</Setter.Value>
+													</Setter>
+												</Style>
+											</ListBox.ItemContainerStyle>
+											<ListBox.ItemTemplate>
+												<DataTemplate>
+													<Border x:Name="ReminderCard" Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="8" Padding="2,3">
+														<Grid>
+															<Grid.ColumnDefinitions>
+																<ColumnDefinition Width="Auto"/>
+																<ColumnDefinition Width="*"/>
+																<ColumnDefinition Width="Auto"/>
+															</Grid.ColumnDefinitions>
+															<CheckBox Grid.Column="0" IsChecked="{Binding Done, Mode=OneWay}" Click="EventComplete_Click"
+																	  VerticalAlignment="Center" Margin="0,0,3,0" ToolTip="{Binding ToggleLabel}"/>
+															<StackPanel Grid.Column="1" VerticalAlignment="Center" MinWidth="0">
+																<TextBlock x:Name="ReminderText" Text="{Binding Text}" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Text}"/>
+																<TextBlock Text="{Binding StatusLine}" Foreground="#8C8E9A" FontSize="10" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+															</StackPanel>
+															<Button Grid.Column="2" Style="{StaticResource HeaderBtn}" Width="20" Height="20" Margin="2,0,0,0" Content="&#xE711;" FontSize="9"
+																	VerticalAlignment="Center" Click="EventRowDelete_Click" ToolTip="Delete reminder"/>
+														</Grid>
+													</Border>
+													<DataTemplate.Triggers>
+														<DataTrigger Binding="{Binding Done}" Value="True">
+															<Setter TargetName="ReminderText" Property="Foreground" Value="#6F727E"/>
+															<Setter TargetName="ReminderText" Property="TextDecorations" Value="Strikethrough"/>
+														</DataTrigger>
+														<DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+															<Setter TargetName="ReminderCard" Property="Background" Value="#17191F"/>
+															<Setter TargetName="ReminderCard" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+														</DataTrigger>
+													</DataTemplate.Triggers>
+												</DataTemplate>
+											</ListBox.ItemTemplate>
+										</ListBox>
+										<TextBlock x:Name="ReminderEmptyText" Text="No reminders yet&#x0a;Add a note or press +15m" Foreground="#6F727E" FontSize="11.5"
+												   HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False"/>
+									</Grid>
+								</Border>
 							</Grid>
-						</Border>
-						<Border Grid.Column="2" Style="{StaticResource Card}">
-							<StackPanel>
-								<TextBlock Text="Message banner" Foreground="#A3A5B1" Margin="0,0,0,6"/>
-								<TextBox x:Name="BannerBox" TextWrapping="Wrap" AcceptsReturn="False" Height="50" Margin="0,0,0,6"/>
-								<WrapPanel>
-									<Button Style="{StaticResource Pill}" Content="Show" Click="BannerShow_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Clear" Click="BannerClear_Click"/>
-								</WrapPanel>
-								<TextBlock Text="UPCOMING HOLIDAYS" Style="{StaticResource Cap}" Margin="0,8,0,4"/>
-								<TextBlock x:Name="HolidayText" Text="Loading..." TextWrapping="Wrap" FontSize="12" Foreground="#A1A1AA"/>
-							</StackPanel>
 						</Border>
 					</Grid>
 
@@ -1689,6 +1826,8 @@
 									<Button x:Name="EyesBtn" Style="{StaticResource Pill}" Content="Change eyes" Click="Eyes_Click"/>
 									<Button x:Name="SizeBtn" Style="{StaticResource Pill}" Content="Notch size" Click="Size_Click"/>
 									<Button x:Name="StartupBtn" Style="{StaticResource Pill}" Content="Startup: Off" Click="Startup_Click"/>
+									<Button x:Name="DesktopModeBtn" Style="{StaticResource Pill}" Content="Layout: Notch overlay" Click="DesktopMode_Click"/>
+									<Button x:Name="TrayHintBtn" Style="{StaticResource Pill}" Content="Send to tray" Click="TrayHide_Click"/>
 									<Button x:Name="InvisBtn" Style="{StaticResource Pill}" Content="Hidden from screen share: Off" Click="Invis_Click"/>
 									<Button x:Name="AnimBtn" Style="{StaticResource Pill}" Content="Animations: On" Click="Anim_Click"/>
 									<Button x:Name="NotificationsBtn" Style="{StaticResource Pill}" Content="Enable Windows notifications" Click="Notifications_Click"/>
@@ -1712,7 +1851,14 @@
 						<Button x:Name="T1" Content="&#xE8C8;" ToolTip="Clipboard history, search and pinned items" Style="{StaticResource DockBtn}" Tag="1" Click="DockTab_Click"/>
 						<Button x:Name="T2" Content="&#xE70B;" ToolTip="Quick notes" Style="{StaticResource DockBtn}" Tag="2" Click="DockTab_Click"/>
 						<Button x:Name="T3" Content="&#xE8B7;" ToolTip="File shelf, app launcher and downloads" Style="{StaticResource DockBtn}" Tag="3" Click="DockTab_Click"/>
-						<Button x:Name="T4" Content="&#xE823;" ToolTip="Timer, reminders, events and message banner" Style="{StaticResource DockBtn}" Tag="4" Click="DockTab_Click"/>
+						<Button x:Name="T4" ToolTip="Focus: timer, reminders, events and message banner" Style="{StaticResource DockBtn}" Tag="4" Click="DockTab_Click">
+							<Viewbox Width="18" Height="18">
+								<Canvas Width="24" Height="24" UseLayoutRounding="False">
+									<Path Data="M7,2.5 H17 M7,21.5 H17 M8.25,2.5 V6.2 C8.25,8.7 10.1,10.8 12,12 C13.9,10.8 15.75,8.7 15.75,6.2 V2.5 M15.75,21.5 V17.8 C15.75,15.3 13.9,13.2 12,12 C10.1,13.2 8.25,15.3 8.25,17.8 V21.5 M10.2,19.2 L13.8,16.8"
+										  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+								</Canvas>
+							</Viewbox>
+						</Button>
 						<Button x:Name="T5" Content="&#xE90F;" ToolTip="Screenshot, OCR, speed test, converter and teleprompter" Style="{StaticResource DockBtn}" Tag="5" Click="DockTab_Click"/>
 						<Button x:Name="T6" Content="&#xE753;" ToolTip="Weather, world clock and Bluetooth battery" Style="{StaticResource DockBtn}" Tag="6" Click="DockTab_Click"/>
 						<Button x:Name="T9" Content="&#xE8EF;" ToolTip="Units and currency converter" Style="{StaticResource DockBtn}" Tag="9" Click="DockTab_Click"/>
@@ -1726,4 +1872,5 @@
 				Background="Transparent" Opacity="0" IsHitTestVisible="False"/>
 		</Grid>
 	</Border>
+	</Grid>
 </Window>

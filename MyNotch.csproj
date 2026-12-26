@@ -11,4 +11,7 @@
     <Compile Remove="*-WIN-RE748GB57IT.cs" />
     <Page Remove="*-WIN-RE748GB57IT.xaml" />
   </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="MyNotchUpdaterRepo" Value="$(MyNotchRepo)" Condition="'$(MyNotchRepo)' != ''" />
+  </ItemGroup>
 </Project>

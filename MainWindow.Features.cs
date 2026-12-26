@@ -153,6 +153,8 @@ public partial class MainWindow
     // =====================================================
     public void ExitNotchApp()
     {
+        if (_exiting) return;
+        _exiting = true;
         _fast?.Stop();
         _slow?.Stop();
         _briTimer?.Stop();
@@ -187,12 +189,16 @@ public partial class MainWindow
         {
             UnregisterHotKey(hwnd, 1);
             UnregisterHotKey(hwnd, 2);
+            UnregisterHotKey(hwnd, 3);
+            UnregisterHotKey(hwnd, 4);
             DetachClipboardListener();
         }
 
         Notch.Visibility = Visibility.Collapsed;
         Visibility = Visibility.Collapsed;
-        Application.Current.Shutdown();
+        // Go through App so the single-instance mutex is released cleanly.
+        if (Application.Current is App app) app.RequestShutdown();
+        else Application.Current.Shutdown();
     }
 
     // =====================================================
@@ -1902,52 +1908,394 @@ record PinnedClipSnapshot(
     // =====================================================
     // Timer / Pomodoro
     // =====================================================
+    // Single source of truth for the Focus timer. The Focus timer card and the top Notch pill
+    // both read these fields through the helpers below, so they can never drift apart.
     bool _timerRunning;
+    bool _timerPaused;
     DateTime _timerEnd;
+    TimeSpan _timerRemaining; // frozen remaining time while paused (authoritative when _timerPaused)
     int _pomo; // 0 none, 1 focus, 2 break
+
+    string TimerModeName => _pomo == 2 ? "Break" : _pomo == 1 ? "Focus" : "Timer";
+
+    // Remaining time from the one state: frozen value while paused, wall-clock delta while running.
+    TimeSpan TimerRemainingNow
+    {
+        get
+        {
+            if (_timerPaused) return _timerRemaining < TimeSpan.Zero ? TimeSpan.Zero : _timerRemaining;
+            var r = _timerEnd - DateTime.Now;
+            return r < TimeSpan.Zero ? TimeSpan.Zero : r;
+        }
+    }
 
     string FormatRemaining()
     {
-        var r = _timerEnd - DateTime.Now;
-        if (r < TimeSpan.Zero) r = TimeSpan.Zero;
+        var r = TimerRemainingNow;
         return $"{(int)r.TotalMinutes:00}:{r.Seconds:00}";
+    }
+
+    string TimerStatusLabel
+    {
+        get
+        {
+            if (!_timerRunning) return "Idle";
+            if (_timerPaused) return _pomo == 2 ? "Break paused" : _pomo == 1 ? "Focus paused" : "Paused";
+            if (_pomo == 1) return "Focus";
+            if (_pomo == 2) return "Break";
+            return "Running";
+        }
+    }
+
+    void UpdateTimerStatus()
+    {
+        if (TimerStatusText == null || TimerStatusBadge == null || TimerStatusDot == null || TimerPauseBtn == null) return;
+        string text = TimerStatusLabel;
+        Brush dot, badge;
+        if (!_timerRunning)
+        {
+            dot = Br("#6B6E7A"); badge = Br("#15161B");
+        }
+        else if (_timerPaused)
+        {
+            dot = Br("#F5C36B"); badge = Br("#1F1B12");
+        }
+        else if (_pomo == 1)
+        {
+            dot = Br("#7CCBFF"); badge = Br("#12202E");
+        }
+        else if (_pomo == 2)
+        {
+            dot = Br("#6EE7A8"); badge = Br("#12231A");
+        }
+        else
+        {
+            dot = Br("#FFFFFF"); badge = Br("#1A1B22");
+        }
+        TimerStatusText.Text = text;
+        TimerStatusDot.Fill = dot;
+        TimerStatusBadge.Background = badge;
+        TimerStatusText.Foreground = _timerRunning && !_timerPaused ? Br("#E6E7EE") : Br("#A3A5B1");
+        TimerPauseBtn.Content = _timerPaused ? "Resume" : "Pause";
+        TimerPauseBtn.IsEnabled = _timerRunning;
+    }
+
+    // Pushes the canonical timer state to the card text and to the collapsed Notch pill.
+    void SyncTimerUi()
+    {
+        TimerText.Text = _timerRunning ? FormatRemaining() : "--:--";
+        UpdateTimerStatus();
+        RefreshCollapsed();
+    }
+
+    void StartTimerFrom(TimeSpan duration, int pomo, bool announce = false)
+    {
+        _pomo = pomo; _timerPaused = false; _timerRunning = true;
+        _timerRemaining = duration;
+        _timerEnd = DateTime.Now.Add(duration);
+        SyncTimerUi();
+        if (announce) ShowBanner("Focus", 4, $"{duration.TotalMinutes:0} minutes", "⏱");
     }
 
     void TimerStart_Click(object sender, RoutedEventArgs e)
     {
         if (!double.TryParse(TimerMin.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var m) || m <= 0) return;
-        _pomo = 0; _timerEnd = DateTime.Now.AddMinutes(m); _timerRunning = true;
+        StartTimerFrom(TimeSpan.FromMinutes(m), 0);
     }
 
-    void TimerPomo_Click(object sender, RoutedEventArgs e)
+    void TimerPomo_Click(object sender, RoutedEventArgs e) => StartTimerFrom(TimeSpan.FromMinutes(25), 1, announce: true);
+
+    void TimerPreset_Click(object sender, RoutedEventArgs e)
     {
-        _pomo = 1; _timerEnd = DateTime.Now.AddMinutes(25); _timerRunning = true;
-        ShowBanner("Focus", 4, "25 minutes", "⏱");
+        if (sender is Button { Tag: { } tag } && double.TryParse(tag.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var m) && m > 0)
+        {
+            TimerMin.Text = m.ToString("0.##", CultureInfo.InvariantCulture);
+        }
     }
 
-    void TimerStop_Click(object sender, RoutedEventArgs e) { _timerRunning = false; _pomo = 0; TimerText.Text = "--:--"; }
+    void TimerPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_timerRunning) return;
+        if (_timerPaused)
+        {
+            // Resume from the exact frozen remaining time (no wall-clock jump).
+            _timerEnd = DateTime.Now + _timerRemaining;
+            _timerPaused = false;
+        }
+        else
+        {
+            _timerRemaining = TimerRemainingNow;
+            _timerPaused = true;
+        }
+        SyncTimerUi();
+    }
+
+    void TimerStop_Click(object sender, RoutedEventArgs e) => ResetTimerState();
+
+    void TimerReset_Click(object sender, RoutedEventArgs e) => ResetTimerState();
+
+    // Stop and Reset share one path so the Notch pill never keeps a stale countdown.
+    void ResetTimerState()
+    {
+        _timerRunning = false; _timerPaused = false; _pomo = 0;
+        _timerRemaining = TimeSpan.Zero;
+        _timerEnd = DateTime.MinValue;
+        SyncTimerUi();
+    }
 
     void TimerTick()
     {
         if (!_timerRunning) return;
+        if (_timerPaused)
+        {
+            // Frozen: both card and pill keep showing the paused remaining time.
+            TimerText.Text = FormatRemaining();
+            RefreshCollapsed();
+            return;
+        }
         TimerText.Text = FormatRemaining();
-        if (DateTime.Now < _timerEnd) return;
-        if (_pomo == 1) { _pomo = 2; _timerEnd = DateTime.Now.AddMinutes(5); ShowBanner("Focus done", 12, "Break for 5 minutes", "⏱"); }
-        else if (_pomo == 2) { _pomo = 1; _timerEnd = DateTime.Now.AddMinutes(25); ShowBanner("Break over", 12, "Back to focus", "⏱"); }
-        else { _timerRunning = false; TimerText.Text = "--:--"; ShowBanner("Timer finished", 12, "", "⏱"); }
+        if (DateTime.Now < _timerEnd) { RefreshCollapsed(); return; }
+        if (_pomo == 1)
+        {
+            _pomo = 2; _timerRemaining = TimeSpan.FromMinutes(5); _timerEnd = DateTime.Now.AddMinutes(5);
+            ShowBanner("Focus done", 12, "Break for 5 minutes", "⏱");
+        }
+        else if (_pomo == 2)
+        {
+            _pomo = 1; _timerRemaining = TimeSpan.FromMinutes(25); _timerEnd = DateTime.Now.AddMinutes(25);
+            ShowBanner("Break over", 12, "Back to focus", "⏱");
+        }
+        else
+        {
+            _timerRunning = false; _timerRemaining = TimeSpan.Zero; _timerEnd = DateTime.MinValue;
+            ShowBanner("Timer finished", 12, "", "⏱");
+        }
+        SyncTimerUi();
     }
 
     // =====================================================
     // Reminders and events
     // =====================================================
+    static readonly System.Text.Json.JsonSerializerOptions RemindersJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+    static readonly string RemindersFilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "reminders.json");
+    bool _remindersLoaded;
+    readonly ObservableCollection<ReminderRow> _reminderRows = new();
+    readonly Dictionary<EventItem, ReminderRow> _reminderRowByItem = new();
+
+    void InitializeReminders()
+    {
+        if (_remindersLoaded) return;
+        _remindersLoaded = true;
+        EventList.ItemsSource = _reminderRows;
+
+        List<EventItem>? stored = null;
+        if (File.Exists(RemindersFilePath))
+        {
+            try
+            {
+                stored = System.Text.Json.JsonSerializer.Deserialize<List<EventItem>>(File.ReadAllText(RemindersFilePath));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+            {
+                Trace.TraceError($"Reminders load failed: {ex}");
+            }
+        }
+
+        var merged = new List<EventItem>();
+        void AddUnique(EventItem item)
+        {
+            if (string.IsNullOrWhiteSpace(item.Text)) return;
+            if (merged.Any(x => x.Done == item.Done && x.When == item.When
+                    && string.Equals(x.Text, item.Text, StringComparison.OrdinalIgnoreCase))) return;
+            merged.Add(item);
+        }
+
+        if (stored != null) foreach (EventItem item in stored) AddUnique(item);
+        foreach (EventItem item in _st.Events) AddUnique(item);
+
+        _st.Events = merged;
+        bool dirty = stored != null && stored.Count != merged.Count;
+        if (File.Exists(RemindersFilePath) || merged.Count > 0)
+        {
+            if (dirty || stored == null) SaveRemindersAtomic();
+        }
+        else
+        {
+            SaveRemindersAtomic();
+        }
+        RefreshEvents();
+        UpdateReminderButtonStates();
+    }
+
+    // Writes reminders.json atomically (temp file + replace) and mirrors the list into
+    // settings.json. Returns false when the write failed so callers can show an error and
+    // roll back their in-memory change instead of pretending the reminder was saved.
+    bool SaveRemindersAtomic()
+    {
+        string? temporaryPath = null;
+        bool saved = false;
+        try
+        {
+            string directory = Path.GetDirectoryName(RemindersFilePath)!;
+            Directory.CreateDirectory(directory);
+            var snapshot = _st.Events.Select(item => item.ToLocalStorage()).ToList();
+            temporaryPath = Path.Combine(directory, $"reminders.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, System.Text.Json.JsonSerializer.Serialize(snapshot, RemindersJsonOptions));
+            if (File.Exists(RemindersFilePath)) File.Replace(temporaryPath, RemindersFilePath, null);
+            else File.Move(temporaryPath, RemindersFilePath);
+            temporaryPath = null;
+            saved = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Trace.TraceError($"Reminders save failed: {ex}");
+            Settings.LogStartupError("reminders save", ex);
+        }
+        finally
+        {
+            if (temporaryPath != null)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceError($"Reminders temporary-file cleanup failed: {ex}");
+                }
+            }
+        }
+        _st.Save();
+        return saved;
+    }
+
     void RefreshEvents()
     {
-        var upcoming = _st.Events.Where(x => !x.Done && x.When >= DateTime.Now)
-            .OrderBy(x => x.When).ToList();
-        EventList.ItemsSource = upcoming;
+        DateTime now = DateTime.Now;
+        var upcoming = _st.Events.Where(x => !x.Done && x.EffectiveWhen >= now)
+            .OrderBy(x => x.EffectiveWhen).ToList();
+        var done = _st.Events.Where(x => x.Done)
+            .OrderByDescending(x => x.EffectiveWhen).ToList();
+        var ordered = upcoming.Concat(done).ToList();
+
+        _reminderRowByItem.Clear();
+        foreach (EventItem item in ordered)
+        {
+            ReminderRow row = _reminderRows.FirstOrDefault(r => ReferenceEquals(r.Item, item)) ?? new ReminderRow(item);
+            _reminderRowByItem[item] = row;
+        }
+        // Keep existing row instances so selection survives a refresh.
+        var desired = ordered.Select(i => _reminderRowByItem[i]).ToList();
+        if (!desired.SequenceEqual(_reminderRows))
+        {
+            _reminderRows.Clear();
+            foreach (ReminderRow row in desired) _reminderRows.Add(row);
+        }
+
+        if (ReminderEmptyText != null)
+            ReminderEmptyText.Visibility = ordered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ReminderCountText != null)
+            ReminderCountText.Text = upcoming.Count == 0 ? "" : $"{upcoming.Count} upcoming";
+        if (ReminderSummaryText != null)
+            ReminderSummaryText.Text = ordered.Count == 0 ? "" : (done.Count == 0
+                ? $"{upcoming.Count} upcoming"
+                : $"{upcoming.Count} upcoming · {done.Count} done");
+        UpdateReminderButtonStates();
+
         var next = upcoming.FirstOrDefault();
-        NextText.Text = next != null ? $"Next: {next.Text}, {next.When:ddd HH:mm}"
+        NextText.Text = next != null ? $"Next: {next.Text}, {next.EffectiveWhen:ddd HH:mm}"
             : GetNextHolidayText() ?? "No upcoming events";
+    }
+
+    // Add is enabled whenever the box has a non-empty title and the minutes field is a positive
+    // number (or a future date/time), independent of which list row is selected.
+    void UpdateReminderButtonStates()
+    {
+        if (ReminderAddBtn != null)
+            ReminderAddBtn.IsEnabled = HasValidReminderInput();
+    }
+
+    bool HasValidReminderInput()
+    {
+        if (EventText == null || EventWhen == null) return false;
+        bool hasText = EventText.Text
+            .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
+            .Any(line => line.Trim().Length > 0);
+        if (!hasText) return false;
+        string w = EventWhen.Text.Trim();
+        if (w.Length == 0) return false;
+        if (double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out double mins))
+            return !double.IsNaN(mins) && !double.IsInfinity(mins) && mins > 0 && mins <= 60 * 24 * 30;
+        return DateTime.TryParse(w, out DateTime when) && when > DateTime.Now;
+    }
+
+    EventItem? ReminderSelectedEvent()
+    {
+        if (EventList.SelectedItem is ReminderRow row) return row.Item;
+        if (EventList.SelectedItem is EventItem item) return item;
+        return null;
+    }
+
+
+
+    void RefreshReminderCountdowns()
+    {
+        if (_reminderRows.Count == 0) return;
+        foreach (ReminderRow row in _reminderRows) row.Refresh();
+    }
+
+    void EventList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateReminderButtonStates();
+
+    void EventComplete_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ReminderRow row }) return;
+        EventItem item = row.Item;
+        if (item.Done)
+        {
+            // Restore a completed reminder only if it still has time left; otherwise schedule it again.
+            DateTime previousWhen = item.When;
+            if (item.EffectiveWhen <= DateTime.Now) item.When = DateTime.Now.AddMinutes(Math.Clamp(_lastAddMinutes ?? 15, 1, 43200));
+            item.Done = false;
+            if (!SaveRemindersAtomic())
+            {
+                item.Done = true;
+                item.When = previousWhen;
+                RefreshEvents();
+                SetEventStatus("Could not save reminders.json — the reminder was not restored.", error: true);
+                return;
+            }
+            RefreshEvents();
+            SetEventStatus($"Restored \"{item.Text}\" for {item.EffectiveWhen:HH:mm}.");
+            return;
+        }
+        item.Done = true;
+        if (!SaveRemindersAtomic())
+        {
+            item.Done = false;
+            RefreshEvents();
+            SetEventStatus("Could not save reminders.json — the reminder was not completed.", error: true);
+            return;
+        }
+        RefreshEvents();
+        SetEventStatus($"Completed \"{item.Text}\".");
+    }
+
+    void EventRowDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ReminderRow row }) return;
+        int index = _st.Events.IndexOf(row.Item);
+        _st.Events.Remove(row.Item);
+        if (!SaveRemindersAtomic())
+        {
+            if (index >= 0) _st.Events.Insert(Math.Min(index, _st.Events.Count), row.Item);
+            RefreshEvents();
+            SetEventStatus("Could not save reminders.json — the reminder was not deleted.", error: true);
+            return;
+        }
+        RefreshEvents();
+        SetEventStatus($"Deleted \"{row.Text}\".");
     }
 
     string? GetNextHolidayText()
@@ -1972,35 +2320,223 @@ record PinnedClipSnapshot(
         }));
     }
 
-    void EventAdd_Click(object sender, RoutedEventArgs e)
+    static readonly SolidColorBrush CachedOkBrush = CreateFrozenBrush(0x8F, 0xD6, 0xA8);
+    static readonly SolidColorBrush CachedErrorBrush = CreateFrozenBrush(0xF5, 0xA3, 0xA3);
+
+    static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
     {
-        var text = EventText.Text.Trim();
-        if (text.Length == 0) return;
-        DateTime when;
-        var w = EventWhen.Text.Trim();
-        if (double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out var mins)) when = DateTime.Now.AddMinutes(mins);
-        else if (!DateTime.TryParse(w, out when)) { ShowBanner("Use minutes (15) or a date and time", 5); return; }
-        _st.Events.Add(new EventItem { Text = text, When = when });
-        _st.Save();
-        EventText.Clear();
-        RefreshEvents();
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
     }
 
-    void EventDel_Click(object sender, RoutedEventArgs e)
+    void UpdatePlaceholderVisibility()
     {
-        if (EventList.SelectedItem is not EventItem it) return;
-        _st.Events.Remove(it); _st.Save(); RefreshEvents();
+        if (EventTextHint != null && EventText != null)
+            EventTextHint.Visibility = EventText.Text.Length == 0 && !EventText.IsKeyboardFocused ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    void EventWhen_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _lastAddMinutes = null;
+        UpdateReminderButtonStates();
+    }
+
+    void EventText_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(EventText.Text)) _lastQuickTitle = null;
+        UpdatePlaceholderVisibility();
+        UpdateReminderButtonStates();
+    }
+    void EventText_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) => UpdatePlaceholderVisibility();
+
+    void EventText_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || (Keyboard.Modifiers & ModifierKeys.Shift) != 0) return;
+        e.Handled = true;
+        // One Enter adds the single reminder; multi-line notes are added in one batch by Add
+        // (Ctrl+Enter, or the Add button) so ";" lists can use Enter for a new line.
+        EventAdd_ClickCore(multiLine: false);
+    }
+
+    // Status text for the reminder box. Success messages clear after a few seconds so the card
+    // does not keep a stale "Added …"/"Restored …" line forever; errors stay until the next action.
+    DateTime _eventStatusClearUtc = DateTime.MaxValue;
+
+    void SetEventStatus(string message, bool error = false)
+    {
+        if (EventStatusText == null) return;
+        EventStatusText.Text = message;
+        EventStatusText.Foreground = error ? CachedErrorBrush : CachedOkBrush;
+        _eventStatusClearUtc = error || string.IsNullOrEmpty(message)
+            ? DateTime.MaxValue
+            : DateTime.UtcNow.AddSeconds(8);
+    }
+
+    void ExpireEventStatusIfDue()
+    {
+        if (EventStatusText == null || EventStatusText.Text.Length == 0) return;
+        if (DateTime.UtcNow < _eventStatusClearUtc) return;
+        EventStatusText.Text = "";
+        _eventStatusClearUtc = DateTime.MaxValue;
+    }
+
+    bool AddEventFromInputs(string text, DateTime when, double minutes, bool clearInput = true)
+    {
+        when = DateTime.SpecifyKind(when, DateTimeKind.Local);
+        EventItem? duplicate = _st.Events.FirstOrDefault(x => !x.Done
+            && string.Equals(x.Text.Trim(), text, StringComparison.OrdinalIgnoreCase)
+            && Math.Abs((x.EffectiveWhen - when).TotalSeconds) <= 45);
+        if (duplicate != null)
+        {
+            DateTime previousWhen = duplicate.When;
+            duplicate.When = when;
+            if (!SaveRemindersAtomic())
+            {
+                duplicate.When = previousWhen;
+                RefreshEvents();
+                SetEventStatus("Could not save reminders.json — the reminder was not updated.", error: true);
+                return false;
+            }
+            if (clearInput) EventText.Clear();
+            RefreshEvents();
+            SetEventStatus($"\"{text}\" is already set for {when:HH:mm}. Time updated to {minutes:0.##} min from now.");
+            return true;
+        }
+
+        var item = new EventItem { Text = text, When = when };
+        _st.Events.Add(item);
+        if (!SaveRemindersAtomic())
+        {
+            _st.Events.Remove(item);
+            RefreshEvents();
+            SetEventStatus("Could not save reminders.json — the reminder was not added.", error: true);
+            return false;
+        }
+        if (clearInput) EventText.Clear();
+        RefreshEvents();
+        SetEventStatus($"Added \"{text}\" for {when:HH:mm}.");
+        return true;
+    }
+
+    double? _lastAddMinutes;
+
+    void EventAdd_Click(object sender, RoutedEventArgs e) => EventAdd_ClickCore(multiLine: true);
+
+    bool EventAdd_ClickCore(bool multiLine)
+    {
+        // A multi-line note adds one reminder per line (blank lines are skipped).
+        string raw = EventText.Text;
+        string[] lines = raw
+            .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .ToArray();
+        if (lines.Length == 0)
+        {
+            SetEventStatus("Type a reminder in the box or enter a reminder title first.", error: true);
+            EventText.Focus();
+            return false;
+        }
+        if (!multiLine && (raw.Contains('\n') || raw.Contains('\r')))
+        {
+            // Enter with several lines pending: the first line is added as its own reminder so
+            // ";" lists can keep new lines, and the rest stays in the box.
+            lines = new[] { lines[0] };
+        }
+        var w = EventWhen.Text.Trim();
+        DateTime when;
+        double mins;
+        if (double.TryParse(w, NumberStyles.Float, CultureInfo.InvariantCulture, out mins))
+        {
+            if (double.IsNaN(mins) || double.IsInfinity(mins) || mins <= 0 || mins > 60 * 24 * 30)
+            {
+                SetEventStatus("Minutes must be between 1 and 43200 (30 days).", error: true);
+                EventWhen.Focus();
+                EventWhen.SelectAll();
+                return false;
+            }
+            when = DateTime.Now.AddMinutes(mins);
+        }
+        else if (!DateTime.TryParse(w, out when))
+        {
+            SetEventStatus("Use minutes (15) or a date and time (2026-12-25 09:00).", error: true);
+            EventWhen.Focus();
+            EventWhen.SelectAll();
+            return false;
+        }
+        else
+        {
+            mins = Math.Max(0, (when - DateTime.Now).TotalMinutes);
+        }
+
+        _lastAddMinutes = mins;
+        if (lines.Length == 1)
+        {
+            if (AddEventFromInputs(lines[0], when, mins, clearInput: multiLine))
+            {
+                if (!multiLine && (raw.Contains('\n') || raw.Contains('\r')))
+                {
+                    // Enter only committed the first line; keep the rest of the note in the box.
+                    string rest = string.Join("\n", raw.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None)
+                        .Skip(1));
+                    EventText.Text = rest.Trim();
+                    EventText.CaretIndex = EventText.Text.Length;
+                    SetEventStatus($"Added \"{lines[0]}\" for {when:HH:mm}. {EventText.Text.Length} char(s) left in the box.");
+                }
+                else if (multiLine)
+                {
+                    // Reset the box cleanly after a successful Add.
+                    EventText.Text = "";
+                }
+            }
+            UpdateReminderButtonStates();
+            return true;
+        }
+        else
+        {
+            DateTime baseWhen = when;
+            bool allSaved = true;
+            foreach (string line in lines)
+            {
+                if (!AddEventFromInputs(line, baseWhen, mins, clearInput: false)) { allSaved = false; break; }
+                baseWhen = baseWhen.AddMilliseconds(1);
+            }
+            if (allSaved) EventText.Clear();
+            RefreshEvents();
+            UpdateReminderButtonStates();
+            if (allSaved) SetEventStatus($"Added {lines.Length} reminders for {when:HH:mm}.");
+        }
+        return true;
+    }
+
+    void EventQuick_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: { } tag } ||
+            !double.TryParse(tag.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var mins) || mins <= 0) return;
+        string text = EventText.Text.Trim();
+        if (text.Length == 0 && _lastQuickTitle is string prevTitle) text = prevTitle;
+        if (text.Length == 0) text = $"Reminder in {mins:0} minutes";
+        EventWhen.Text = mins.ToString("0.##", CultureInfo.InvariantCulture);
+        _lastAddMinutes = mins;
+        _lastQuickTitle = text;
+        AddEventFromInputs(text, DateTime.Now.AddMinutes(mins), mins);
+        UpdateReminderButtonStates();
+    }
+
+    string? _lastQuickTitle;
 
     void CheckEvents()
     {
         bool changed = false;
-        foreach (var x in _st.Events.Where(v => !v.Done && v.When <= DateTime.Now).ToList())
+        foreach (var x in _st.Events.Where(v => !v.Done && v.EffectiveWhen <= DateTime.Now).ToList())
         {
             x.Done = true; changed = true;
-            ShowBanner("Reminder", 20, x.Text, "⏰");
+            ShowBanner("Reminder", 20, $"{x.Text} · {x.EffectiveWhen:HH:mm}", "⏰");
         }
-        if (changed) { _st.Save(); RefreshEvents(); }
+        if (changed) { SaveRemindersAtomic(); RefreshEvents(); }
+        else RefreshReminderCountdowns();
+        ExpireEventStatusIfDue();
         _ = EnsureHolidaysLoaded();
         CheckHolidayAlert();
     }
@@ -2019,8 +2555,10 @@ record PinnedClipSnapshot(
 
         if (!_holidayFallbackLoaded)
         {
-            ApplyHolidayList(GetBuiltInHolidays(year));
+            var builtIn = GetBuiltInHolidays(year);
             _holidayFallbackLoaded = true;
+            if (builtIn.Count > 0)
+                ApplyHolidayList(builtIn);
         }
 
         if (_liveHolidaysLoaded || _holidaysLoading || DateTime.UtcNow < _nextHolidayRetryUtc) return;
@@ -2032,36 +2570,47 @@ record PinnedClipSnapshot(
             bool allYearsHaveData = true;
             foreach (int holidayYear in new[] { year, year + 1 })
             {
-                string json = await Http.GetStringAsync(
-                    $"https://date.nager.at/api/v3/PublicHolidays/{holidayYear}/LK");
-                using JsonDocument document = JsonDocument.Parse(json);
-                if (document.RootElement.ValueKind != JsonValueKind.Array)
-                    throw new JsonException($"Holiday response for {holidayYear} was not an array.");
-
-                int yearHolidayCount = liveHolidays.Count;
-                foreach (JsonElement holiday in document.RootElement.EnumerateArray())
+                try
                 {
-                    if (!holiday.TryGetProperty("date", out JsonElement dateElement)) continue;
-                    string? dateText = dateElement.GetString();
-                    if (!DateTime.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                            DateTimeStyles.None, out DateTime date)) continue;
+                    string json = await Http.GetStringAsync(
+                        $"https://date.nager.at/api/v3/PublicHolidays/{holidayYear}/LK");
+                    using JsonDocument document = JsonDocument.Parse(json);
+                    if (document.RootElement.ValueKind != JsonValueKind.Array)
+                        throw new JsonException($"Holiday response for {holidayYear} was not an array.");
 
-                    string name = "";
-                    if (holiday.TryGetProperty("localName", out JsonElement localName))
-                        name = localName.GetString() ?? "";
-                    if (string.IsNullOrWhiteSpace(name)
-                        && holiday.TryGetProperty("name", out JsonElement englishName))
-                        name = englishName.GetString() ?? "";
-                    if (!string.IsNullOrWhiteSpace(name))
-                        liveHolidays.Add(new HolidayItem(date.Date, name.Trim()));
+                    int yearHolidayCount = liveHolidays.Count;
+                    foreach (JsonElement holiday in document.RootElement.EnumerateArray())
+                    {
+                        if (!holiday.TryGetProperty("date", out JsonElement dateElement)) continue;
+                        string? dateText = dateElement.GetString();
+                        if (!DateTime.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                                DateTimeStyles.None, out DateTime date)) continue;
+
+                        string name = "";
+                        if (holiday.TryGetProperty("localName", out JsonElement localName))
+                            name = localName.GetString() ?? "";
+                        if (string.IsNullOrWhiteSpace(name)
+                            && holiday.TryGetProperty("name", out JsonElement englishName))
+                            name = englishName.GetString() ?? "";
+                        if (!string.IsNullOrWhiteSpace(name))
+                            liveHolidays.Add(new HolidayItem(date.Date, name.Trim()));
+                    }
+
+                    if (liveHolidays.Count == yearHolidayCount)
+                        allYearsHaveData = false;
                 }
-
-                if (liveHolidays.Count == yearHolidayCount)
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or
+                                            TaskCanceledException or InvalidOperationException or IOException)
+                {
+                    // One year failing should not discard the other year or the built-in calendar.
                     allYearsHaveData = false;
+                    ScheduleHolidayRetry($"Live holiday loading failed for {holidayYear}.", ex);
+                }
             }
 
-            if (liveHolidays.Count > 0)
-                ApplyHolidayList(liveHolidays.Concat(GetBuiltInHolidays(year)).ToList());
+            var merged = liveHolidays.Concat(GetBuiltInHolidays(year)).ToList();
+            if (merged.Count > 0)
+                ApplyHolidayList(merged);
 
             if (allYearsHaveData)
             {
@@ -2069,7 +2618,7 @@ record PinnedClipSnapshot(
                 _holidayRetryCount = 0;
                 _nextHolidayRetryUtc = DateTime.MinValue;
             }
-            else
+            else if (liveHolidays.Count == 0)
             {
                 ScheduleHolidayRetry($"Holiday data is not yet available for both {year} and {year + 1}.");
             }
@@ -2078,8 +2627,8 @@ record PinnedClipSnapshot(
                                     TaskCanceledException or InvalidOperationException or IOException)
         {
             ScheduleHolidayRetry("Live holiday loading failed.", ex);
-            HolidayText.Text = _holidays.Count == 0 ? "Offline holiday calendar"
-                : string.Join("\n", _holidays.Take(4).Select(h => $"{h.Date:dd/MM/yyyy}   {h.Name}"));
+            var fallback = GetBuiltInHolidays(year);
+            if (_holidays.Count == 0 && fallback.Count > 0) ApplyHolidayList(fallback);
         }
         finally
         {
@@ -2102,14 +2651,32 @@ record PinnedClipSnapshot(
 
     void ApplyHolidayList(IEnumerable<HolidayItem> holidays)
     {
-        _holidays.Clear();
-        _holidays.AddRange(holidays
+        var incoming = holidays
             .Where(x => x.Date.Date >= DateTime.Today && !string.IsNullOrWhiteSpace(x.Name))
             .GroupBy(x => x.Date.Date)
             .Select(group => group.First())
-            .OrderBy(x => x.Date));
-        HolidayText.Text = _holidays.Count == 0 ? "None found"
-            : string.Join("\n", _holidays.Take(4).Select(h => $"{h.Date:dd/MM/yyyy}   {h.Name}"));
+            .OrderBy(x => x.Date)
+            .ToList();
+        // Never let a partial/empty answer wipe out a working calendar.
+        if (incoming.Count == 0 && _holidays.Count > 0)
+        {
+            RefreshEvents();
+            return;
+        }
+        if (incoming.Count == 0)
+        {
+            var builtIn = GetBuiltInHolidays(DateTime.Now.Year);
+            if (builtIn.Count > 0)
+            {
+                _holidays.Clear();
+                _holidays.AddRange(builtIn.Where(x => x.Date.Date >= DateTime.Today).OrderBy(x => x.Date));
+            }
+        }
+        else
+        {
+            _holidays.Clear();
+            _holidays.AddRange(incoming);
+        }
         RefreshEvents();
     }
 
@@ -2347,7 +2914,7 @@ record PinnedClipSnapshot(
             && DateTime.UtcNow - lastShownUtc < TimeSpan.FromHours(3)) return;
 
         _notifiedHolidayKey = alertKey;
-        _st.HolidayAlertCount++;
+        _st.HolidayAlertCount = Math.Min(3, _st.HolidayAlertCount + 1);
         _st.HolidayAlertLastShownUtc = DateTime.UtcNow;
         _st.Save();
 
@@ -2358,19 +2925,6 @@ record PinnedClipSnapshot(
             _ => $"In {holiday.Days} days"
         };
         ShowBanner("Holiday", 20, $"{holiday.Name} · {countdown}", "🎉");
-    }
-
-    void BannerShow_Click(object sender, RoutedEventArgs e)
-    {
-        var t = BannerBox.Text.Trim();
-        if (t.Length > 0) ShowBanner(t, 3600);
-    }
-
-    void BannerClear_Click(object sender, RoutedEventArgs e)
-    {
-        _bannerIcon = _bannerTitle = _bannerSub = null;
-        _bannerUntil = DateTime.MinValue;
-        RefreshCollapsed();
     }
 
     // =====================================================

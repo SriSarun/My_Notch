@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Removes the "MyNotch AutoStart" Task Scheduler task (disables auto-start at logon).
+    Removes the "MyNotch AutoStart" Task Scheduler task and the Startup folder shortcut
+    (disables auto-start at logon).
 #>
 [CmdletBinding()]
 param(
@@ -9,11 +10,32 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($null -eq $task) {
-    Write-Host "Scheduled task '$TaskName' is not registered. Nothing to remove."
-    return
+$logDir = Join-Path $env:LOCALAPPDATA 'MyNotch\logs'
+$logPath = Join-Path $logDir 'startup.log'
+function Write-SetupLog {
+    param([string]$Message)
+    $line = '{0}  [unregister] {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff'), $Message
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        }
+        Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
+    } catch { }
+    Write-Host $Message
 }
 
-Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-Write-Host "Removed scheduled task '$TaskName'. MyNotch will no longer auto-start at logon."
+$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($null -eq $task) {
+    Write-SetupLog "Scheduled task '$TaskName' is not registered. Nothing to remove."
+} else {
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    Write-SetupLog "Removed scheduled task '$TaskName'."
+}
+
+$startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'MyNotch.lnk'
+if (Test-Path -LiteralPath $startupShortcut) {
+    Remove-Item -LiteralPath $startupShortcut -Force
+    Write-SetupLog "Removed Startup folder shortcut: $startupShortcut"
+}
+
+Write-SetupLog 'MyNotch will no longer auto-start at logon.'

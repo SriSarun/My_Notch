@@ -2,7 +2,7 @@ namespace MyNotch;
 
 public partial class MainWindow : Window
 {
-    Settings _st = Settings.Load();
+    Settings _st;
     readonly DateTime _startupUtc = DateTime.UtcNow;
     GlobalSystemMediaTransportControlsSessionManager? _mgr;
     bool _open, _pinned, _busy, _saver, _suppress, _playing;
@@ -49,7 +49,9 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        _st = Settings.Load();
         InitializeComponent();
+        ApplyInitialWindowChrome();
         _alarmAudio.MediaOpened += AlarmAudio_MediaOpened;
         _alarmAudio.MediaEnded += AlarmAudio_MediaEnded;
         _alarmAudio.MediaFailed += AlarmAudio_MediaFailed;
@@ -66,8 +68,56 @@ public partial class MainWindow : Window
         StopAlarmAudio(closePlayer: true);
         StopClipVideoPlayback();
         FlushNotesSave();
+        DisposeTray();
+        StopBackgroundWorkers();
         DetachClipboardListener();
         base.OnClosed(e);
+    }
+
+    // ShutdownMode is OnExplicitShutdown (needed so a mode switch can close the old window
+    // after showing the new one). A user-initiated close (X on the desktop window, Alt+F4)
+    // must still exit the app instead of leaving a window-less process running.
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel) return;
+        if (_closingForReload || _exiting) return;
+        e.Cancel = true;
+        ExitNotchApp();
+    }
+
+    bool _closingForReload;
+    bool _exiting;
+
+    // Stops timers/workers owned by this window instance (also used when a mode switch
+    // recreates the window and closes the previous one).
+    void StopBackgroundWorkers()
+    {
+        _fast?.Stop();
+        _slow?.Stop();
+        _briTimer?.Stop();
+        StopBluetoothWatcher();
+        if (_brightnessWorker is { } worker)
+        {
+            try
+            {
+                if (!worker.HasExited)
+                {
+                    worker.StandardInput.Close();
+                    if (!worker.WaitForExit(500)) worker.Kill();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException
+                                       or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+                Trace.TraceError($"Could not stop the brightness worker cleanly: {ex}");
+            }
+            finally
+            {
+                worker.Dispose();
+                _brightnessWorker = null;
+            }
+        }
     }
 
     void AttachClipboardListener()
@@ -108,6 +158,15 @@ public partial class MainWindow : Window
         }
         Left = _st.NotchLeft ?? (SystemParameters.PrimaryScreenWidth - Width) / 2;
         Top = _st.NotchTop ?? 0;
+        // If the saved notch position is off-screen (e.g. monitor unplugged or resolution changed
+        // between shutdown and boot), pull the window back onto the primary display.
+        ClampWindowPosition();
+        if (Left + Width <= SystemParameters.VirtualScreenLeft || Left >= SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth ||
+            Top + Height <= SystemParameters.VirtualScreenTop || Top >= SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight)
+        {
+            Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
+            Top = SystemParameters.VirtualScreenTop;
+        }
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4, Bar5 };
         _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock };
         _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10 };
@@ -139,6 +198,7 @@ public partial class MainWindow : Window
         UpdateClipSearchPlaceholder();
         QueueClipboardCapture(seed: true);
         RefreshLaunch();
+        InitializeReminders();
         RefreshEvents();
         RefreshShelf();
         InitializeUnits();
@@ -154,6 +214,9 @@ public partial class MainWindow : Window
         Notch.Height = CollapsedHeight;
         UpdateNotchGeometry();
         RefreshCollapsed();
+        InitializeTray();
+        UpdateLayoutToggleUi();
+        ApplyWindowChromeOnce();
         StartupBtn.Content = IsStartup() ? "Startup: On" : "Startup: Off";
         _fast = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         _fast.Tick += (_, _) => { UpdateEyes(); UpdateBars(); };
@@ -170,6 +233,7 @@ public partial class MainWindow : Window
             PollVolume();
             _ = LoadWeather();
             StartExtras();
+            _ = EnsureHolidaysLoaded();
         }));
         try { _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
         catch { }
@@ -180,10 +244,20 @@ public partial class MainWindow : Window
     void RegisterHotkey()
     {
         var h = new WindowInteropHelper(this).Handle;
-        if (!RegisterHotKey(h, 1, 0x0001, 0x20))
-            ShowToast("⚠️", "Alt+Space", "used by another app", 5);
-        if (!RegisterHotKey(h, 2, 0x0001 | 0x0004, 0x20))
+        bool ok1 = RegisterHotKey(h, 1, 0x0001, 0x20);
+        if (!ok1) ShowToast("⚠️", "Alt+Space", "used by another app", 5);
+        bool ok2 = RegisterHotKey(h, 2, 0x0001 | 0x0004, 0x20);
+        if (!ok2)
+        {
             ShowToast("⚠️", "Alt+Shift+Space", "used by another app", 5);
+            // Conflict fallback: Ctrl+Alt+Shift+Space (and Win+Shift+Space as a second try).
+            if (RegisterHotKey(h, 3, 0x0001 | 0x0002 | 0x0004, 0x20))
+                ShowToast("⚠️", "Alt+Shift+Space busy", "Using Ctrl+Alt+Shift+Space", 6);
+            else if (RegisterHotKey(h, 4, 0x0008 | 0x0004, 0x20))
+                ShowToast("⚠️", "Alt+Shift+Space busy", "Using Win+Shift+Space", 6);
+            else
+                ShowToast("⚠️", "Global hotkeys busy", "Use the system tray icon", 6);
+        }
     }
 
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
@@ -192,24 +266,52 @@ public partial class MainWindow : Window
         {
             QueueClipboardCapture();
         }
+        else if (msg == WmTrayCallback)
+        {
+            handled = true;
+            Tray_HandleMessage(l);
+        }
+        else if (msg == WmShowMyNotch)
+        {
+            // A second launch signalled the running instance; bring this window forward.
+            handled = true;
+            ShowFromTray();
+        }
+        else if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated)
+        {
+            // Explorer restarted (or the tray appeared after we started at logon): re-add the icon.
+            _trayAdded = false;
+            InitializeTray();
+        }
         else if (msg == 0x0312 && w.ToInt32() == 1)
         {
             handled = true;
             new LauncherWindow().Show();
         }
-        else if (msg == 0x0312 && w.ToInt32() == 2)
+        else if (msg == 0x0312 && w.ToInt32() is 2 or 3 or 4)
         {
             handled = true;
-            if (_st.VisibilityMode == "Hidden")
-            {
-                _st.VisibilityMode = "Always";
-                _st.AutoHideFullscreen = false;
-                _st.Save();
-                Notch.Visibility = Visibility.Visible;
-            }
-            Expand(true);
+            RestoreFromHotkey();
         }
         return IntPtr.Zero;
+    }
+
+    void RestoreFromHotkey()
+    {
+        if (IsDesktopMode)
+        {
+            ShowFromTray();
+            return;
+        }
+        if (_st.VisibilityMode == "Hidden")
+        {
+            _st.VisibilityMode = "Always";
+            _st.AutoHideFullscreen = false;
+            _st.Save();
+            Notch.Visibility = Visibility.Visible;
+        }
+        Notch.Visibility = Visibility.Visible;
+        Expand(true);
     }
 
     // ---------- Slow tick (every second) ----------
@@ -255,6 +357,16 @@ public partial class MainWindow : Window
 
     void BeginPositionGesture(MouseButtonEventArgs e, bool fromHeader)
     {
+        if (IsDesktopMode)
+        {
+            if (fromHeader && e.LeftButton == MouseButtonState.Pressed)
+            {
+                // Native window drag in desktop mode.
+                try { DragMove(); } catch (InvalidOperationException) { }
+                e.Handled = true;
+            }
+            return;
+        }
         if (_positionGestureActive || e.LeftButton != MouseButtonState.Pressed) return;
 
         _positionGestureActive = true;
@@ -376,7 +488,7 @@ public partial class MainWindow : Window
 
     void Notch_MouseEnter(object sender, MouseEventArgs e)
     {
-        if (_open || _positionGestureActive) return;
+        if (_open || _positionGestureActive || IsDesktopMode) return;
         Dispatcher.BeginInvoke(new Action(() =>
         {
             if (_open || _positionGestureActive || !Notch.IsMouseOver) return;
@@ -389,7 +501,7 @@ public partial class MainWindow : Window
 
     void Notch_MouseLeave(object sender, MouseEventArgs e)
     {
-        if (_positionGestureActive) return;
+        if (_positionGestureActive || IsDesktopMode) return;
         _openedByHover = false;
         if (_pinned || _busy || IsAnyClockComboOpen || Notch.IsKeyboardFocusWithin) return;
         Expand(false);
@@ -408,7 +520,8 @@ public partial class MainWindow : Window
         get
         {
             int len = (_bannerTitle?.Length ?? 0) + (_bannerSub?.Length ?? 0);
-            if (len == 0 && _timerRunning) len = 11;
+            if (len == 0 && _timerRunning)
+                len = (_timerPaused ? (TimerModeName + " paused").Length : TimerModeName.Length) + FormatRemaining().Length;
             if (len == 0 && !string.IsNullOrEmpty(_dl)) len = _dl.Length;
             return len == 0 ? _st.NotchWidth : Math.Clamp(92 + len * 7.8, _st.NotchWidth, 440);
         }
@@ -424,6 +537,7 @@ public partial class MainWindow : Window
 
     void Expand(bool open)
     {
+        if (IsDesktopMode) return; // the desktop window is always expanded
         if (!open) StopClipVideoPlayback();
         _open = open;
         var dur = AnimationDuration;
@@ -461,7 +575,10 @@ public partial class MainWindow : Window
         }
         else if (_timerRunning)
         {
-            icon = "⏱"; title = "Timer"; sub = FormatRemaining();
+            // Same canonical timer state as the Focus timer card (frozen while paused).
+            icon = "⏱";
+            title = _timerPaused ? $"{TimerModeName} paused" : TimerModeName;
+            sub = FormatRemaining();
         }
         else if (!string.IsNullOrEmpty(_dl))
         {
@@ -482,6 +599,14 @@ public partial class MainWindow : Window
             SetVisible(StatusSeparator, !string.IsNullOrEmpty(sub));
             StatusSub.Text = sub;
             SetVisible(StatusSub, !string.IsNullOrEmpty(sub));
+        }
+        if (IsDesktopMode)
+        {
+            // No collapsed chrome inside the desktop window.
+            SetVisible(Eyes, false);
+            SetVisible(StatusBar, false);
+            SetVisible(MinimalIndicator, false);
+            return;
         }
         bool hasToast = !string.IsNullOrEmpty(title) && !_open;
         SetVisible(Eyes, !hasToast && _st.EyesEnabled && _st.VisibilityMode != "Minimal");
@@ -535,7 +660,11 @@ public partial class MainWindow : Window
         }
     }
 
-    void HeaderClose_Click(object sender, RoutedEventArgs e) => Expand(false);
+    void HeaderClose_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsDesktopMode) { WindowState = WindowState.Minimized; return; }
+        Expand(false);
+    }
 
     void OpenSettingsWindow_Click(object sender, RoutedEventArgs e)
     {
@@ -577,6 +706,11 @@ public partial class MainWindow : Window
             _ = LoadRates();
         }
         if (i == 10) { BuildWorldClockRows(); UpdateWorldClockPage(); }
+        if (i == 4)
+        {
+            _ = EnsureHolidaysLoaded();
+            RefreshEvents();
+        }
     }
 
     void Pin_Click(object sender, RoutedEventArgs e)
@@ -764,8 +898,9 @@ public partial class MainWindow : Window
             if (pid != Environment.ProcessId && cls != "WorkerW" && cls != "Progman" && GetWindowRect(h, out var r))
                 full = r.Left <= 0 && r.Top <= 0 && (r.Right - r.Left) >= GetSystemMetrics(0) && (r.Bottom - r.Top) >= GetSystemMetrics(1);
         }
-        Notch.Visibility = _st.VisibilityMode == "Hidden"
-            || (_st.AutoHideFullscreen && full) ? Visibility.Hidden : Visibility.Visible;
+        Notch.Visibility = IsDesktopMode ? Visibility.Visible
+            : (_st.VisibilityMode == "Hidden" || (_st.AutoHideFullscreen && full)) ? Visibility.Hidden : Visibility.Visible;
+        if (IsDesktopMode) return;
         if (_st.VisibilityMode == "Minimal" && full && _open)
             Expand(false);
         if (!_open)
@@ -812,6 +947,7 @@ public partial class MainWindow : Window
 
     void ApplyScale()
     {
+        if (IsDesktopMode) return; // the desktop window keeps the user's size
         double s = Math.Clamp(_st.NotchScale, 0.7, 1.3);
         Notch.RenderTransform = new ScaleTransform(s, s);
         Width = Math.Max(800, 760 * s + 40);
@@ -821,6 +957,7 @@ public partial class MainWindow : Window
 
     void ApplyNotchStyle()
     {
+        if (IsDesktopMode) return;
         Notch.Margin = _st.NotchStyle == "Island" ? new Thickness(0, 8, 0, 0) : new Thickness(0);
         UpdateNotchGeometry();
     }
@@ -972,7 +1109,7 @@ public partial class MainWindow : Window
             _weatherSnapshot = null;
             _ = LoadWeather();
         }
-        if (!_open)
+        if (!_open && !IsDesktopMode)
         {
             _lastW = CollapsedWidth;
             Notch.Width = _lastW;
@@ -1005,20 +1142,91 @@ public partial class MainWindow : Window
         ApplyEdgeLight();
     }
 
-    static bool IsStartup()
+    // Startup is on when either the "MyNotch AutoStart" scheduled task (the primary mechanism)
+    // is registered and enabled, or the legacy HKCU Run value exists.
+    internal static bool IsStartup()
     {
-        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-        return k?.GetValue(AppName) != null;
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey);
+            if (k?.GetValue(AppName) != null) return true;
+        }
+        catch (Exception ex) { Trace.TraceError($"Could not read the startup registry key: {ex}"); }
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = "/Query /TN \"MyNotch AutoStart\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (p == null) return false;
+            string output = p.StandardOutput.ReadToEnd();
+            if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } return false; }
+            if (p.ExitCode != 0) return false;
+            return !output.Contains("Disabled", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) { Trace.TraceError($"Could not query the startup task: {ex}"); }
+        return false;
     }
 
     static void SetStartupRegistration(bool enabled)
     {
-        using var key = Registry.CurrentUser.OpenSubKey(RunKey, true)
-            ?? throw new InvalidOperationException("The Windows startup registry key is unavailable.");
         if (enabled)
-            key.SetValue(AppName, "\"" + Environment.ProcessPath + "\"");
-        else
-            key.DeleteValue(AppName, false);
+        {
+            // Re-register the scheduled task via the same script the installer uses.
+            // If the script is not available, fall back to the HKCU Run key.
+            if (!TryRunStartupScript("register-startup.ps1"))
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKey, true)
+                    ?? throw new InvalidOperationException("The Windows startup registry key is unavailable.");
+                key.SetValue(AppName, "\"" + Environment.ProcessPath + "\"");
+            }
+            return;
+        }
+        TryRunStartupScript("unregister-startup.ps1");
+        using var run = Registry.CurrentUser.OpenSubKey(RunKey, true);
+        run?.DeleteValue(AppName, false);
+    }
+
+    // Runs scripts\register-startup.ps1 / unregister-startup.ps1 from the install folder
+    // (%LOCALAPPDATA%\MyNotch\app) or the install folder's parent, hidden. Returns false when
+    // the script is not present (e.g. dev run from bin\Debug).
+    static bool TryRunStartupScript(string scriptName)
+    {
+        try
+        {
+            string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MyNotch", "app");
+            string? installScript = Path.Combine(installDir, "scripts", scriptName);
+            if (!File.Exists(installScript))
+            {
+                string sib = Path.Combine(installDir, scriptName);
+                installScript = File.Exists(sib) ? sib
+                    : Path.Combine(installDir, "..", "..", "scripts", scriptName);
+            }
+            if (!File.Exists(installScript)) return false;
+            string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            using var p = Process.Start(new ProcessStartInfo
+            {
+                FileName = ps,
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{installScript}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            if (p == null) return false;
+            if (!p.WaitForExit(15000)) return false;
+            return p.ExitCode == 0;
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError($"Startup script '{scriptName}' failed: {ex}");
+            return false;
+        }
     }
 
     void Startup_Click(object sender, RoutedEventArgs e)
