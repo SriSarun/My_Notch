@@ -117,6 +117,7 @@ public class Settings
     public string Notes { get; set; } = "";
     public bool Startup { get; set; }
     public bool EyesEnabled { get; set; } = true;
+    public bool TimeBatteryPillEnabled { get; set; } = true;
     public bool MusicInNotch { get; set; }
     public bool EdgeLightEnabled { get; set; }
     public int EdgeLightStyle { get; set; }

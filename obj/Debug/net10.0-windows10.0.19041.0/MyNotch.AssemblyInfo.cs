@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("MyNotch")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+e3d8ae2e7e4ce41b698724c9e62c55ed41ab2724")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+bbc11f40dac6a848634c8527ac8adda79eba0d4a")]
 [assembly: System.Reflection.AssemblyProductAttribute("MyNotch")]
 [assembly: System.Reflection.AssemblyTitleAttribute("MyNotch")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -34,6 +34,8 @@ public partial class SettingsWindow : Window
         StartupCheck.IsChecked = settings.Startup;
         InvisibleCheck.IsChecked = settings.Invisible;
         EyesEnabledCheck.IsChecked = settings.EyesEnabled;
+
+        TimeBatteryPillCheck.IsChecked = settings.TimeBatteryPillEnabled;
         SetChoiceCards(new[] { VisibilityAlways, VisibilitySmart, VisibilityMinimal, VisibilityHidden }, VisibilityCombo.SelectedIndex);
         SetChoiceCards(new[] { StyleClassic, StyleRounded, StyleSoft }, NotchStyleCombo.SelectedIndex);
         SetChoiceCards(new[] { EdgeComet, EdgeTwin, EdgeBreathe }, EdgeLightStyleCombo.SelectedIndex);
@@ -115,6 +117,8 @@ public partial class SettingsWindow : Window
             _settings.Startup = StartupCheck.IsChecked == true;
             _settings.Invisible = InvisibleCheck.IsChecked == true;
             _settings.EyesEnabled = EyesEnabledCheck.IsChecked == true;
+
+            _settings.TimeBatteryPillEnabled = TimeBatteryPillCheck.IsChecked == true;
             _applySettings(_settings);
             _loading = true;
             InvisibleCheck.IsChecked = _settings.Invisible;

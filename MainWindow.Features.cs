@@ -6371,4 +6371,646 @@ record PinnedClipSnapshot(
         }
         UpdateAlarmAudio();
     }
+
+    // =====================================================
+    // Translate (Google Translate endpoint + MyMemory fallback, atomic history)
+    // =====================================================
+    sealed class TranslateLanguageOption
+    {
+        public string Code { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string Label => Code == "auto" ? "Auto-detect" : Name;
+        public override string ToString() => Label;
+    }
+
+    sealed class TranslateHistoryEntry
+    {
+        public string SourceLang { get; set; } = "auto";
+        public string TargetLang { get; set; } = "en";
+        public string SourceText { get; set; } = "";
+        public string TranslatedText { get; set; } = "";
+        public DateTime Utc { get; set; }
+        [JsonIgnore] public string InputPreview => Preview(SourceText);
+        [JsonIgnore] public string OutputPreview => Preview(TranslatedText);
+        [JsonIgnore] public string Meta => $"{LanguageLabel(SourceLang)} → {LanguageLabel(TargetLang)} · {Utc.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture)}";
+        static string Preview(string value)
+        {
+            string flat = string.Join(" ", (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return flat.Length > 72 ? flat[..72] + "…" : flat;
+        }
+        static string LanguageLabel(string code) => code == "auto" ? "Auto" : (TranslateLanguages.FirstOrDefault(l => l.Code == code)?.Name ?? code.ToUpperInvariant());
+    }
+
+    sealed class TranslateStore
+    {
+        public string SourceLang { get; set; } = "auto";
+        public string TargetLang { get; set; } = "ta";
+        public List<TranslateHistoryEntry> Recent { get; set; } = new();
+    }
+
+    const int TranslateMaxHistory = 20;
+    const int TranslateMaxChars = 5000;
+    const int TranslateDebounceMs = 900;
+    const int TranslateTimeoutSeconds = 12;
+
+    static readonly TranslateLanguageOption[] TranslateLanguages =
+    {
+        new() { Code = "auto", Name = "Auto-detect" },
+        new() { Code = "en", Name = "English" },
+        new() { Code = "ta", Name = "Tamil" },
+        new() { Code = "hi", Name = "Hindi" },
+        new() { Code = "si", Name = "Sinhala" },
+        new() { Code = "te", Name = "Telugu" },
+        new() { Code = "ml", Name = "Malayalam" },
+        new() { Code = "kn", Name = "Kannada" },
+        new() { Code = "bn", Name = "Bengali" },
+        new() { Code = "mr", Name = "Marathi" },
+        new() { Code = "gu", Name = "Gujarati" },
+        new() { Code = "pa", Name = "Punjabi" },
+        new() { Code = "ur", Name = "Urdu" },
+        new() { Code = "ar", Name = "Arabic" },
+        new() { Code = "fr", Name = "French" },
+        new() { Code = "de", Name = "German" },
+        new() { Code = "es", Name = "Spanish" },
+        new() { Code = "it", Name = "Italian" },
+        new() { Code = "pt", Name = "Portuguese" },
+        new() { Code = "ru", Name = "Russian" },
+        new() { Code = "zh-CN", Name = "Chinese (Simplified)" },
+        new() { Code = "ja", Name = "Japanese" },
+        new() { Code = "ko", Name = "Korean" },
+        new() { Code = "th", Name = "Thai" },
+        new() { Code = "id", Name = "Indonesian" },
+        new() { Code = "ms", Name = "Malay" },
+        new() { Code = "tr", Name = "Turkish" },
+        new() { Code = "nl", Name = "Dutch" },
+        new() { Code = "pl", Name = "Polish" },
+        new() { Code = "sv", Name = "Swedish" },
+        new() { Code = "vi", Name = "Vietnamese" },
+        new() { Code = "uk", Name = "Ukrainian" }
+    };
+
+    static readonly System.Text.Json.JsonSerializerOptions TranslateJsonOptions = new() { WriteIndented = true };
+    static readonly HttpClient TranslateHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    static string TranslateFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch", "translate.json");
+
+    readonly ObservableCollection<TranslateHistoryEntry> _translateRecent = new();
+    readonly CancellationTokenSource _translateStop = new();
+    CancellationTokenSource? _translateCts;
+    CancellationTokenSource? _translateDebounceCts;
+    DispatcherTimer? _translateSaveTimer;
+    DispatcherTimer? _translateStatusTimer;
+    bool _translateInitialized;
+    bool _translateLoading;
+    bool _translateSuppress;
+    bool _translateShowRecent;
+    string _translateLastSource = "";
+    int _translateRequestId;
+
+    bool IsTranslateDropdownOpen =>
+        TranslateSourceCombo?.IsDropDownOpen == true || TranslateTargetCombo?.IsDropDownOpen == true;
+
+    void InitializeTranslate()
+    {
+        _translateSuppress = true;
+        try
+        {
+            TranslateSourceCombo.ItemsSource = TranslateLanguages;
+            TranslateTargetCombo.ItemsSource = TranslateLanguages.Where(l => l.Code != "auto").ToList();
+        }
+        finally { _translateSuppress = false; }
+
+        var store = LoadTranslateStore();
+        string source = TranslateLanguages.Any(l => l.Code == store.SourceLang) ? store.SourceLang : "auto";
+        string target = TranslateLanguages.Any(l => l.Code == store.TargetLang && l.Code != "auto") ? store.TargetLang : "ta";
+        _translateSuppress = true;
+        try
+        {
+            TranslateSourceCombo.SelectedItem = TranslateLanguages.First(l => l.Code == source);
+            TranslateTargetCombo.SelectedItem = TranslateLanguages.First(l => l.Code == target);
+            foreach (TranslateHistoryEntry entry in store.Recent.Take(TranslateMaxHistory))
+            {
+                entry.SourceText ??= "";
+                entry.TranslatedText ??= "";
+                entry.SourceLang = string.IsNullOrWhiteSpace(entry.SourceLang) ? "auto" : entry.SourceLang;
+                entry.TargetLang = string.IsNullOrWhiteSpace(entry.TargetLang) ? "en" : entry.TargetLang;
+                _translateRecent.Add(entry);
+            }
+        }
+        finally { _translateSuppress = false; }
+
+        TranslateRecentList.ItemsSource = _translateRecent;
+        _translateSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _translateSaveTimer.Tick += (_, _) =>
+        {
+            _translateSaveTimer.Stop();
+            SaveTranslateAtomic();
+        };
+        _translateInitialized = true;
+        RefreshTranslateUi();
+    }
+
+    TranslateStore LoadTranslateStore()
+    {
+        try
+        {
+            if (!File.Exists(TranslateFilePath)) return new TranslateStore();
+            var store = JsonSerializer.Deserialize<TranslateStore>(File.ReadAllText(TranslateFilePath), TranslateJsonOptions);
+            if (store == null) return new TranslateStore();
+            store.Recent ??= new List<TranslateHistoryEntry>();
+            store.Recent.RemoveAll(e => e == null || (string.IsNullOrWhiteSpace(e.SourceText) && string.IsNullOrWhiteSpace(e.TranslatedText)));
+            return store;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            Trace.TraceError($"Translate load failed: {ex}");
+            return new TranslateStore();
+        }
+    }
+
+    void SaveTranslateAtomic()
+    {
+        if (!_translateInitialized) return;
+        string? temporaryPath = null;
+        try
+        {
+            var store = new TranslateStore
+            {
+                SourceLang = (TranslateSourceCombo.SelectedItem as TranslateLanguageOption)?.Code ?? "auto",
+                TargetLang = (TranslateTargetCombo.SelectedItem as TranslateLanguageOption)?.Code ?? "ta",
+                Recent = _translateRecent.Take(TranslateMaxHistory).ToList()
+            };
+            string directory = Path.GetDirectoryName(TranslateFilePath)!;
+            Directory.CreateDirectory(directory);
+            temporaryPath = Path.Combine(directory, $"translate.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(store, TranslateJsonOptions));
+            if (File.Exists(TranslateFilePath)) File.Replace(temporaryPath, TranslateFilePath, null);
+            else File.Move(temporaryPath, TranslateFilePath);
+            temporaryPath = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            Trace.TraceError($"Translate save failed: {ex}");
+        }
+        finally
+        {
+            if (temporaryPath != null)
+            {
+                try { File.Delete(temporaryPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceError($"Translate temporary-file cleanup failed: {ex}");
+                }
+            }
+        }
+    }
+
+    void ScheduleTranslateSave()
+    {
+        _translateSaveTimer?.Stop();
+        _translateSaveTimer?.Start();
+    }
+
+    void FlushTranslateSave()
+    {
+        _translateSaveTimer?.Stop();
+        SaveTranslateAtomic();
+    }
+
+    void StopTranslateWork()
+    {
+        _translateDebounceCts?.Cancel();
+        _translateDebounceCts?.Dispose();
+        _translateDebounceCts = null;
+        CancelTranslateRequest();
+        _translateStatusTimer?.Stop();
+        _translateStatusTimer = null;
+        _translateStop.Cancel();
+    }
+
+    void CancelTranslateRequest()
+    {
+        _translateCts?.Cancel();
+        _translateCts?.Dispose();
+        _translateCts = null;
+    }
+
+    void OnTranslateTabShown()
+    {
+        RefreshTranslateUi();
+        if (!_translateShowRecent) TranslateInput.Focus();
+    }
+
+    string SelectedSourceCode => (TranslateSourceCombo.SelectedItem as TranslateLanguageOption)?.Code ?? "auto";
+    string SelectedTargetCode => (TranslateTargetCombo.SelectedItem as TranslateLanguageOption)?.Code ?? "ta";
+
+    void TranslateLanguage_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_translateSuppress) return;
+        RefreshTranslateUi();
+        ScheduleTranslateSave();
+        ScheduleDebouncedTranslate();
+    }
+
+    void TranslateInput_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        RefreshTranslateUi();
+        ScheduleDebouncedTranslate();
+    }
+
+    void TranslateInput_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            e.Handled = true;
+            _ = RunTranslationAsync(manual: true);
+        }
+    }
+
+    void TranslatePaste_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string text = Clipboard.ContainsText() ? Clipboard.GetText() : "";
+            if (string.IsNullOrEmpty(text))
+            {
+                SetTranslateStatus("Clipboard has no text to paste.", "#F0B35A");
+                return;
+            }
+            MarkClipboardHandled();
+            TranslateInput.Text = text;
+            TranslateInput.Focus();
+            TranslateInput.CaretIndex = text.Length;
+        }
+        catch (Exception ex) when (ex is ExternalException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            SetTranslateStatus("Could not read the clipboard: " + ex.Message, "#FF7C9C");
+        }
+    }
+
+    void TranslateClear_Click(object sender, RoutedEventArgs e)
+    {
+        _translateDebounceCts?.Cancel();
+        CancelTranslateRequest();
+        _translateLoading = false;
+        _translateLastSource = "";
+        TranslateInput.Text = "";
+        TranslateOutput.Text = "";
+        SetTranslateStatus("Cleared.", "#8C8E9A");
+        RefreshTranslateUi();
+        TranslateInput.Focus();
+    }
+
+    void TranslateSwap_Click(object sender, RoutedEventArgs e)
+    {
+        _translateSuppress = true;
+        try
+        {
+            string source = SelectedSourceCode;
+            string target = SelectedTargetCode;
+            if (source == "auto")
+            {
+                // Auto-detect cannot be a target: use the last manual source, or English as a sensible default.
+                string fallback = (TranslateTargetCombo.SelectedItem as TranslateLanguageOption)?.Code == "en" ? "ta" : "en";
+                TranslateSourceCombo.SelectedItem = TranslateLanguages.FirstOrDefault(l => l.Code == target);
+                TranslateTargetCombo.SelectedItem = TranslateLanguages.FirstOrDefault(l => l.Code == fallback);
+            }
+            else
+            {
+                TranslateSourceCombo.SelectedItem = TranslateLanguages.FirstOrDefault(l => l.Code == target);
+                TranslateTargetCombo.SelectedItem = TranslateLanguages.FirstOrDefault(l => l.Code == source);
+            }
+        }
+        finally { _translateSuppress = false; }
+
+        string input = TranslateInput.Text;
+        string output = TranslateOutput.Text;
+        TranslateInput.Text = output;
+        TranslateOutput.Text = input;
+        _translateLastSource = output;
+        SetTranslateStatus("Swapped languages.", "#8C8E9A");
+        RefreshTranslateUi();
+        ScheduleTranslateSave();
+    }
+
+    void TranslateGo_Click(object sender, RoutedEventArgs e) => _ = RunTranslationAsync(manual: true);
+
+    void TranslateCopy_Click(object sender, RoutedEventArgs e)
+    {
+        string text = TranslateOutput.Text;
+        if (string.IsNullOrEmpty(text))
+        {
+            SetTranslateStatus("Nothing to copy yet.", "#F0B35A");
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(text);
+            MarkClipboardHandled();
+            SetTranslateStatus("Copied translation to clipboard.", "#5AD18F");
+        }
+        catch (Exception ex) when (ex is ExternalException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            SetTranslateStatus("Could not copy: " + ex.Message, "#FF7C9C");
+        }
+    }
+
+    void TranslateRecentToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _translateShowRecent = !_translateShowRecent;
+        if (_translateShowRecent && _translateRecent.Count == 0)
+        {
+            _translateShowRecent = false;
+            SetTranslateStatus("No recent translations yet.", "#8C8E9A");
+        }
+        RefreshTranslateUi();
+    }
+
+    void TranslateRecent_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TranslateRecentList.SelectedItem is not TranslateHistoryEntry entry) return;
+        _translateSuppress = true;
+        try
+        {
+            TranslateSourceCombo.SelectedItem = TranslateLanguages.FirstOrDefault(l => l.Code == entry.SourceLang)
+                ?? TranslateLanguages[0];
+            TranslateTargetCombo.SelectedItem = TranslateLanguages.FirstOrDefault(l => l.Code == entry.TargetLang && l.Code != "auto")
+                ?? TranslateLanguages.First(l => l.Code == "en");
+        }
+        finally { _translateSuppress = false; }
+        TranslateInput.Text = entry.SourceText;
+        TranslateOutput.Text = entry.TranslatedText;
+        _translateLastSource = entry.SourceText;
+        _translateShowRecent = false;
+        TranslateRecentList.SelectedItem = null;
+        SetTranslateStatus($"Restored recent translation ({entry.Meta}).", "#8C8E9A");
+        RefreshTranslateUi();
+    }
+
+    void RefreshTranslateUi()
+    {
+        if (TranslateInput == null) return;
+        string input = TranslateInput.Text ?? "";
+        string output = TranslateOutput.Text ?? "";
+        bool placeholderVisible = input.Length == 0 && !TranslateInput.IsKeyboardFocused;
+        TranslateInputPlaceholder.Visibility = placeholderVisible ? Visibility.Visible : Visibility.Collapsed;
+        TranslateOutputPlaceholder.Visibility = output.Length == 0 && !_translateLoading ? Visibility.Visible : Visibility.Collapsed;
+        TranslateOutputPlaceholder.Text = _translateLoading ? "Translating..." : "Translation appears here";
+        TranslateOutputView.Visibility = _translateShowRecent ? Visibility.Collapsed : Visibility.Visible;
+        TranslateRecentList.Visibility = _translateShowRecent ? Visibility.Visible : Visibility.Collapsed;
+        TranslateRecentButton.Content = _translateShowRecent ? "Back" : "Recent";
+        TranslateGoButton.Content = _translateLoading ? "Cancel" : "Translate";
+        TranslateGoButton.ToolTip = _translateLoading ? "Cancel the current translation" : "Translate now (Ctrl+Enter)";
+        TranslateCopyButton.IsEnabled = output.Length > 0 && !_translateLoading;
+        TranslateOutputHeader.Text = _translateLoading
+            ? "TRANSLATION · WORKING..."
+            : $"TRANSLATION · {LanguageName(SelectedTargetCode).ToUpperInvariant()}";
+        TranslateRecentButton.ToolTip = _translateRecent.Count == 0
+            ? "Recent translations (none yet)"
+            : $"Show {_translateRecent.Count} recent translations";
+    }
+
+    static string LanguageName(string code) =>
+        code == "auto" ? "Auto" : TranslateLanguages.FirstOrDefault(l => l.Code == code)?.Name ?? code;
+
+    void SetTranslateStatus(string message, string colorHex)
+    {
+        if (TranslateStatus == null) return;
+        TranslateStatus.Text = message;
+        TranslateStatus.Foreground = Br(colorHex);
+        _translateStatusTimer?.Stop();
+    }
+
+    // Debounced automatic translation while typing (skips the call when nothing changed).
+    void ScheduleDebouncedTranslate()
+    {
+        if (!_translateInitialized) return;
+        _translateDebounceCts?.Cancel();
+        _translateDebounceCts?.Dispose();
+        _translateDebounceCts = null;
+        string text = (TranslateInput.Text ?? "").Trim();
+        if (text.Length == 0)
+        {
+            // Emptying the box cancels any in-flight request and clears stale output.
+            if (_translateLoading) { CancelTranslateRequest(); _translateLoading = false; }
+            if (TranslateOutput.Text.Length > 0) TranslateOutput.Text = "";
+            _translateLastSource = "";
+            RefreshTranslateUi();
+            return;
+        }
+        if (text == _translateLastSource) return;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_translateStop.Token);
+        _translateDebounceCts = cts;
+        _ = DebouncedTranslateAsync(cts.Token);
+    }
+
+    async Task DebouncedTranslateAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TranslateDebounceMs, token);
+            token.ThrowIfCancellationRequested();
+            await RunTranslationAsync(manual: false);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    async Task RunTranslationAsync(bool manual)
+    {
+        string text = (TranslateInput.Text ?? "").Trim();
+        if (text.Length == 0)
+        {
+            if (manual)
+            {
+                SetTranslateStatus("Enter some text to translate first.", "#F0B35A");
+                TranslateInput.Focus();
+            }
+            return;
+        }
+
+        // A click on Translate while a request is running behaves as Cancel.
+        if (_translateLoading && manual)
+        {
+            CancelTranslateRequest();
+            _translateLoading = false;
+            SetTranslateStatus("Translation cancelled.", "#8C8E9A");
+            RefreshTranslateUi();
+            return;
+        }
+
+        if (text.Length > TranslateMaxChars) text = text[..TranslateMaxChars];
+        string source = SelectedSourceCode;
+        string target = SelectedTargetCode;
+        if (source == target)
+        {
+            // Same language on both sides: nothing to call, echo the text as the result.
+            TranslateOutput.Text = text;
+            _translateLastSource = text;
+            SetTranslateStatus("Source and target are the same language.", "#8C8E9A");
+            RefreshTranslateUi();
+            return;
+        }
+        if (!manual && text == _translateLastSource) return;
+
+        int requestId = ++_translateRequestId;
+        CancelTranslateRequest();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_translateStop.Token);
+        _translateCts = cts;
+        _translateLoading = true;
+        SetTranslateStatus($"Translating to {LanguageName(target)}...", "#A1A1AA");
+        RefreshTranslateUi();
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(TranslateTimeoutSeconds));
+            string translated = await TranslateTextAsync(text, source, target, timeout.Token);
+            if (requestId != _translateRequestId || cts.IsCancellationRequested) return;
+
+            TranslateOutput.Text = translated;
+            _translateLastSource = (TranslateInput.Text ?? "").Trim();
+            _translateLoading = false;
+            AddTranslateHistory(source, target, text, translated);
+            SetTranslateStatus($"Translated • {LanguageName(source)} → {LanguageName(target)} • {translated.Length} chars", "#5AD18F");
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (ReferenceEquals(_translateStatusTimer, timer)) _translateStatusTimer = null;
+                if (!_translateLoading && TranslateStatus.Text.StartsWith("Translated •", StringComparison.Ordinal))
+                    SetTranslateStatus("Ready", "#8C8E9A");
+            };
+            _translateStatusTimer = timer;
+            timer.Start();
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Replaced by a newer request, cancelled by the user, or the window is closing.
+            if (requestId == _translateRequestId && !_translateStop.IsCancellationRequested)
+            {
+                _translateLoading = false;
+                SetTranslateStatus("Translation cancelled.", "#8C8E9A");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (requestId == _translateRequestId)
+            {
+                _translateLoading = false;
+                SetTranslateStatus("Request timed out. Check your connection and try again.", "#FF7C9C");
+            }
+        }
+        catch (TranslateServiceException ex)
+        {
+            if (requestId == _translateRequestId)
+            {
+                _translateLoading = false;
+                SetTranslateStatus(ex.Message, ex.Offline ? "#F0B35A" : "#FF7C9C");
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
+        {
+            if (requestId == _translateRequestId)
+            {
+                _translateLoading = false;
+                SetTranslateStatus("Offline or unreachable. Check your internet connection.", "#F0B35A");
+            }
+        }
+        finally
+        {
+            if (requestId == _translateRequestId) RefreshTranslateUi();
+        }
+    }
+
+    void AddTranslateHistory(string source, string target, string input, string output)
+    {
+        TranslateHistoryEntry? existing = _translateRecent.FirstOrDefault(e =>
+            e.SourceLang == source && e.TargetLang == target && e.SourceText == input && e.TranslatedText == output);
+        if (existing != null) _translateRecent.Remove(existing);
+        _translateRecent.Insert(0, new TranslateHistoryEntry
+        {
+            SourceLang = source,
+            TargetLang = target,
+            SourceText = input,
+            TranslatedText = output,
+            Utc = DateTime.UtcNow
+        });
+        while (_translateRecent.Count > TranslateMaxHistory) _translateRecent.RemoveAt(_translateRecent.Count - 1);
+        ScheduleTranslateSave();
+    }
+
+    sealed class TranslateServiceException : Exception
+    {
+        public bool Offline { get; }
+        public TranslateServiceException(string message, bool offline = false) : base(message) => Offline = offline;
+    }
+
+    // Google's public gtx endpoint first; MyMemory is the fallback when Google is blocked or rate-limits.
+    static async Task<string> TranslateTextAsync(string text, string source, string target, CancellationToken token)
+    {
+        Exception? googleError = null;
+        try
+        {
+            string url =
+                "https://translate.googleapis.com/translate_a/single?client=gtx&sl=" + Uri.EscapeDataString(source) +
+                "&tl=" + Uri.EscapeDataString(target) + "&dt=t&dj=1&q=" + Uri.EscapeDataString(text);
+            using var response = await TranslateHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            string body = await response.Content.ReadAsStringAsync(token);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"Google Translate returned {(int)response.StatusCode}");
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("sentences", out JsonElement sentences) && sentences.ValueKind == JsonValueKind.Array)
+            {
+                var sb = new StringBuilder();
+                foreach (JsonElement sentence in sentences.EnumerateArray())
+                {
+                    if (sentence.TryGetProperty("trans", out JsonElement trans) && trans.ValueKind == JsonValueKind.String)
+                        sb.Append(trans.GetString());
+                }
+                string result = sb.ToString().Trim();
+                if (result.Length > 0) return result;
+            }
+            throw new HttpRequestException("Google Translate returned an empty result.");
+        }
+        catch (HttpRequestException ex) { googleError = ex; }
+        catch (JsonException ex) { googleError = ex; }
+
+        // Fallback: MyMemory (free, no key). Auto-detect is resolved with a source=auto query.
+        try
+        {
+            string pair = source == "auto" ? $"auto|{target}" : $"{source}|{target}";
+            string url = "https://api.mymemory.translated.net/get?q=" + Uri.EscapeDataString(text) +
+                "&langpair=" + Uri.EscapeDataString(pair);
+            using var response = await TranslateHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            string body = await response.Content.ReadAsStringAsync(token);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"Fallback translate returned {(int)response.StatusCode}", googleError);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("responseData", out JsonElement data) &&
+                data.TryGetProperty("translatedText", out JsonElement translated) &&
+                translated.ValueKind == JsonValueKind.String)
+            {
+                string result = translated.GetString()?.Trim() ?? "";
+                if (result.Length > 0 && !result.Contains("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase)) return result;
+            }
+            if (doc.RootElement.TryGetProperty("responseStatus", out JsonElement status) && status.ValueKind == JsonValueKind.String)
+                throw new HttpRequestException("Fallback translate: " + status.GetString(), googleError);
+            throw new HttpRequestException("Fallback translate returned an empty result.", googleError);
+        }
+        catch (HttpRequestException fallbackError)
+        {
+            Trace.TraceError($"Translation failed. Google: {googleError?.Message} | Fallback: {fallbackError.Message}");
+            bool networkFailure = fallbackError.InnerException is HttpRequestException or IOException
+                || googleError?.InnerException is HttpRequestException or IOException;
+            throw new TranslateServiceException(
+                networkFailure
+                    ? "Offline or unreachable. Check your internet connection."
+                    : "Translation service unavailable right now. Try again in a moment.",
+                offline: networkFailure);
+        }
+        catch (JsonException)
+        {
+            throw new TranslateServiceException("Translation service returned an unexpected response.");
+        }
+    }
 }

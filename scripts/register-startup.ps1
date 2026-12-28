@@ -8,13 +8,13 @@
 
         powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<path>\start-mynotch.ps1"
 
-    The wrapper waits 10 minutes (Start-Sleep -Seconds 600), respects the single-instance
+    The wrapper waits 20 seconds (Start-Sleep -Seconds 20), respects the single-instance
     mutex, and logs to %LOCALAPPDATA%\MyNotch\logs\startup.log.
 
     Task settings:
       - Runs only when the current user is logged on (Interactive token, limited rights)
       - Runs on battery / AC (no AC-power restriction), stops only if the task itself is stopped
-      - No execution time limit (the task may wait the full 10 minutes on a slow laptop boot)
+      - No execution time limit (the task may wait the full 20 seconds on a slow laptop boot)
 
     Also creates a Start Menu shortcut so MyNotch can be opened as a normal desktop app
     without waiting for the delayed auto-start. With -IncludeStartupShortcut, also creates/updates
@@ -90,7 +90,7 @@ $service.Connect()
 $folder = $service.GetFolder('\')
 $task = $service.NewTask(0)
 
-$task.RegistrationInfo.Description = 'Starts MyNotch 10 minutes after logon (hidden wrapper, single-instance safe).'
+$task.RegistrationInfo.Description = 'Starts MyNotch 20 seconds after logon (hidden wrapper, single-instance safe).'
 $task.RegistrationInfo.Author = $userId
 
 # Run only when the current user is logged on (interactive token, no stored password, limited rights).
@@ -129,7 +129,7 @@ $folder.RegisterTaskDefinition($TaskName, $task, 6, $userId, $null, 3, $null) | 
 $registered = $folder.GetTask($TaskName)
 Write-SetupLog "Registered scheduled task '$TaskName' for user '$userId' (state=$($registered.State))."
 Write-SetupLog "Action:  $powershellExe $arguments"
-Write-SetupLog "Trigger: At log on (current user, interactive) -> waits 10 min (Start-Sleep -Seconds 600)."
+Write-SetupLog "Trigger: At log on (current user, interactive) -> waits 20 sec (Start-Sleep -Seconds 20)."
 Write-SetupLog "Log:     $logPath"
 Write-SetupLog 'Exit code: 0'
 

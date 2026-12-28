@@ -31,10 +31,46 @@ public partial class MainWindow : Window
     DateTime _bannerUntil;
     bool _greetingActive;
     DispatcherTimer? _greetTimer;
+    DispatcherTimer? _greetDelayTimer;
     Storyboard? _greetStoryboard;
     readonly CubicEase _greetEase = new() { EasingMode = EasingMode.EaseOut };
-    const double GreetingHoldSeconds = 4.0;
+    // Startup presentation: the compact eyes pill shows for 10 s after launch, then the S-curve
+    // widens to show the time-based greeting for a few seconds before it settles back.
+    const double GreetingDelaySeconds = 10.0;
+    const double GreetingHoldSeconds = 4.5;
     const double GreetingFadeSeconds = 0.35;
+    const double GreetingExpandSeconds = 0.32;
+    static readonly TimeSpan GreetingDelayInterval = TimeSpan.FromSeconds(GreetingDelaySeconds);
+    double _greetingWidth;
+    // Time + Battery pill: shown for a few seconds after launch and periodically; same animation
+
+    // path as the greeting (opacity storyboard + one DispatcherTimer driving the holds).
+    bool _timeBatteryActive;
+    bool _timeBatteryQueued;
+    bool _pillRotationArmed;
+    bool _pillDismissedLocally;
+    double _timeBatteryWidth;
+    int _timeBatteryState = -1;
+    int _pillRotateTicks;
+    Storyboard? _timeBatteryStoryboard;
+    DispatcherTimer? _pillTimer;
+    DispatcherTimer? _pillRotateTimer;
+    const double TimeBatteryHoldSeconds = 4.5;
+    const double PillRotateMinutes = 3;
+    const double PillBatteryIconWidth = 17;
+    const double PillBatteryIconGap = 5;
+    const double PillBoltWidth = 11;
+    const double PillBoltGap = 4;
+    const double PillDividerWidth = 1;
+    const double PillSidePad = 18;
+    const double PillTimeColumnWidth = 84;
+    const double PillBatteryColumnWidth = 56;
+    const double GreetingIconWidth = 36;
+    const double GreetingIconGap = 10;
+    const double GreetingPadLeft = 28;
+    const double GreetingPadRight = 20;
+    const double GreetingMarkHeight = 26;
+    const double GreetingFontSize = 21;
 
     static readonly string[] Themes =
     {
@@ -71,9 +107,11 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        StopTranslateWork();
         StopAlarmAudio(closePlayer: true);
         StopClipVideoPlayback();
         FlushNotesSave();
+        FlushTranslateSave();
         DisposeTray();
         StopBackgroundWorkers();
         DetachClipboardListener();
@@ -101,7 +139,13 @@ public partial class MainWindow : Window
     {
         _fast?.Stop();
         _slow?.Stop();
+        _pillTimer?.Stop();
+        _pillTimer = null;
         StopStartupGreeting();
+        HideTimeBattery();
+        _pillRotateTimer?.Stop();
+        _pillRotateTimer = null;
+        _pillRotationArmed = false;
         _briTimer?.Stop();
         StopBluetoothWatcher();
         if (_brightnessWorker is { } worker)
@@ -175,10 +219,11 @@ public partial class MainWindow : Window
             Top = SystemParameters.VirtualScreenTop;
         }
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4, Bar5 };
-        _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock };
-        _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10 };
+        _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock, TabTranslate };
+        _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10, T11 };
 
         InitializeNotes();
+        InitializeTranslate();
         CityBox.Text = _st.City;
         WeatherCityName.Text = string.IsNullOrWhiteSpace(_st.City) ? "Choose a city" : _st.City;
         WeatherUnitBtn.Content = _st.WeatherFahrenheit ? "°F" : "°C";
@@ -223,6 +268,7 @@ public partial class MainWindow : Window
         RefreshCollapsed();
         InitializeTray();
         StartStartupGreeting();
+        StartPillRotation();
         UpdateLayoutToggleUi();
         ApplyWindowChromeOnce();
         StartupBtn.Content = IsStartup() ? "Startup: On" : "Startup: Off";
@@ -342,6 +388,13 @@ public partial class MainWindow : Window
         if (_cur == 10) UpdateWorldClockPage();
 
         if (_bannerTitle != null && DateTime.Now > _bannerUntil) { _bannerIcon = _bannerTitle = _bannerSub = null; }
+        if (_pillRotateTimer != null)
+        {
+            if (_open || IsDesktopMode || _st.VisibilityMode is "Hidden" or "Minimal") _pillRotateTicks = 0;
+            else _pillRotateTicks++;
+            if (_pillRotateTicks >= (int)(PillRotateMinutes * 60)) MaybeRotateTimeBatteryPill();
+        }
+        if (_timeBatteryActive) UpdateTimeBatteryPill();
         RefreshCollapsed();
         if (_tick % 300 == 0 && !string.IsNullOrWhiteSpace(_st.City)) await LoadWeather();
     }
@@ -505,7 +558,8 @@ public partial class MainWindow : Window
         }), DispatcherPriority.Background);
     }
 
-    bool IsAnyClockComboOpen => ClockCityCombo?.IsDropDownOpen == true || ClockCompareFromCombo?.IsDropDownOpen == true || ClockCompareToCombo?.IsDropDownOpen == true;
+    bool IsAnyClockComboOpen => ClockCityCombo?.IsDropDownOpen == true || ClockCompareFromCombo?.IsDropDownOpen == true || ClockCompareToCombo?.IsDropDownOpen == true
+        || TranslateSourceCombo?.IsDropDownOpen == true || TranslateTargetCombo?.IsDropDownOpen == true;
 
     void Notch_MouseLeave(object sender, MouseEventArgs e)
     {
@@ -531,6 +585,10 @@ public partial class MainWindow : Window
             if (len == 0 && _timerRunning)
                 len = (_timerPaused ? (TimerModeName + " paused").Length : TimerModeName.Length) + FormatRemaining().Length;
             if (len == 0 && !string.IsNullOrEmpty(_dl)) len = _dl.Length;
+            if (len == 0 && _greetingActive && _greetingWidth > 0)
+                return Math.Max(_st.NotchWidth, _greetingWidth);
+            if (len == 0 && _timeBatteryActive && _timeBatteryWidth > 0)
+                return Math.Max(_st.NotchWidth, _timeBatteryWidth);
             return len == 0 ? _st.NotchWidth : Math.Clamp(92 + len * 7.8, _st.NotchWidth, 440);
         }
     }
@@ -548,6 +606,7 @@ public partial class MainWindow : Window
         if (IsDesktopMode) return; // the desktop window is always expanded
         if (!open) StopClipVideoPlayback();
         _open = open;
+        if (open) _statusKey = "";
         var dur = AnimationDuration;
         IEasingFunction ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
@@ -559,12 +618,20 @@ public partial class MainWindow : Window
         Pane.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 1 : 0, dur));
         Eyes.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 0 : 1, dur));
         StatusBar.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 0 : 1, dur));
-        if (open) HideGreeting();
+        if (open)
+        {
+            // Take over from any collapsed pill; the explicit status key keeps Expand's own
+            // width/height target consistent with the pill being dismissed.
+            DismissCollapsedPills();
+            _timeBatteryQueued = false;
+            _statusKey = "";
+        }
         Pane.IsHitTestVisible = open;
         // Keep collapsed-only chrome out of the expanded card (no toast/status/eye overlay flicker).
         if (open)
         {
             SetVisible(StatusBar, false);
+            SetVisible(TimeBatteryPill, false);
             SetVisible(Eyes, false);
             SetVisible(MinimalIndicator, false);
         }
@@ -613,22 +680,28 @@ public partial class MainWindow : Window
         {
             // No collapsed chrome inside the desktop window.
             HideGreeting();
+            HideTimeBattery();
             SetVisible(Eyes, false);
+            SetVisible(TimeBatteryPill, false);
             SetVisible(StatusBar, false);
             SetVisible(MinimalIndicator, false);
             return;
         }
         bool hasToast = !string.IsNullOrEmpty(title) && !_open;
-        if (hasToast) HideGreeting();
+        if (hasToast) { DismissCollapsedPills(); _timeBatteryQueued = false; }
+        bool greetingVisible = _greetingActive && !hasToast;
         bool showEyes = !hasToast && _st.EyesEnabled && _st.VisibilityMode != "Minimal";
         // While the startup greeting is visible it carries its own eyes, so the idle eyes stay hidden
-        // (avoids duplicated eyes when the user turns the idle eyes off).
-        SetVisible(Eyes, showEyes && !_greetingActive);
-        SetVisible(Greeting, _greetingActive && !_open);
+        // (avoids duplicated eyes when the user turns the idle eyes off). Same for the Time + Battery pill.
+        SetVisible(Eyes, showEyes && !greetingVisible && !_timeBatteryActive);
+        SetVisible(Greeting, greetingVisible && !_open);
+        SetVisible(TimeBatteryPill, _timeBatteryActive && !_open);
         SetVisible(StatusBar, hasToast);
         SetVisible(MinimalIndicator, !hasToast && _st.VisibilityMode == "Minimal");
 
-        if (!_open && Math.Abs(CollapsedWidth - _lastW) > 1)
+        // Greeting width is morphed by AnimateGreetingWidth; only follow the sizes of the other
+        // collapsed pills here so a mid-morph greeting width is never snapped back.
+        if (!_open && !_pillDismissedLocally && !greetingVisible && Math.Abs(CollapsedWidth - _lastW) > 1)
         {
             _lastW = CollapsedWidth;
             var dur = AnimationDuration;
@@ -648,24 +721,68 @@ public partial class MainWindow : Window
 
     // Brief welcome next to the eyes in the collapsed pill after launch. Skips silently when the
     // notch is not in its idle eyes state (toast/timer already showing, desktop mode, hidden, etc.).
+    void OnGreetStoryboardCompleted(object? sender, EventArgs e)
+    {
+        // Completed is raised on the dispatcher, not the storyboard, so match the active one by
+        // identity; a new greeting may have replaced it before this one finished.
+        if (_greetStoryboard != null && ReferenceEquals(sender, _greetStoryboard)) ResetGreetingOpacity();
+    }
+
+    // Drops the current collapsed pill (greeting / Time + Battery) so another one can take over.
+    void DismissCollapsedPills()
+    {
+        _pillDismissedLocally = true;
+        try
+        {
+            HideGreeting();
+            HideTimeBattery();
+        }
+        finally
+        {
+            _pillDismissedLocally = false;
+        }
+    }
+
+    // Shows the startup greeting sequence: the compact S-curve eyes pill stays for 10 s after
+    // launch, then the pill widens to show the time-based greeting for a few seconds and
+    // smoothly restores the compact eyes pill afterwards.
     void StartStartupGreeting()
     {
         if (IsDesktopMode || _open || _st.VisibilityMode is "Hidden" or "Minimal") return;
-        if (_bannerTitle != null && DateTime.Now < _bannerUntil || _timerRunning) return;
-        if (!string.IsNullOrEmpty(_dl)) return;
-        if (_st.MusicInNotch && _playing) return;
+        if (!IsCollapsedPillFree()) return;
 
         StopStartupGreeting();
+        // Hold the first greeting for a short moment so the eyes pill is visible on launch
+        // before the S-curve widens for the greeting.
+        _greetDelayTimer = new DispatcherTimer { Interval = GreetingDelayInterval };
+        _greetDelayTimer.Tick += (_, _) =>
+        {
+            _greetDelayTimer?.Stop();
+            _greetDelayTimer = null;
+            if (!IsCollapsedPillFree()) return;
+            ShowStartupGreeting();
+        };
+        _greetDelayTimer.Start();
+    }
+
+    // Expands the S-curve width and shows the time-based greeting.
+    void ShowStartupGreeting()
+    {
+        ResetFinishedGreeting();
+        _timeBatteryQueued = false;
         _greetingActive = true;
         string message = GreetingFor(DateTime.Now);
         GreetingText.Text = message;
-        StyleGreetingEyes();
+        StyleGreetingMark();
         Greeting.Visibility = Visibility.Visible;
-        SetVisible(Eyes, false);
+        _greetingWidth = MeasureGreetingWidth(message);
+        Greeting.Opacity = 0;
         _statusKey = "";
         RefreshCollapsed();
-
-        Greeting.Opacity = 0;
+        // Widen the S-curve from the compact eyes pill to the greeting pill (the greeting
+        // text itself fades in below, once the width is mostly there).
+        AnimateGreetingWidth(expand: true);
+        SetVisible(Eyes, false);
         if (!_st.EnableAnimations || _saver)
         {
             Greeting.Opacity = 1;
@@ -676,8 +793,9 @@ public partial class MainWindow : Window
         }
 
         // Animate only Opacity on the static greeting panel (no layout/hit-test changes each frame).
-        var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.35))
+        var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.30))
         {
+            BeginTime = TimeSpan.FromSeconds(GreetingExpandSeconds * 0.6),
             EasingFunction = _greetEase,
             FillBehavior = FillBehavior.HoldEnd
         };
@@ -694,56 +812,118 @@ public partial class MainWindow : Window
         _greetStoryboard = new Storyboard();
         _greetStoryboard.Children.Add(fadeIn);
         _greetStoryboard.Children.Add(fadeOut);
-        _greetStoryboard.Completed += (_, _) => ResetGreetingOpacity();
+        _greetStoryboard.Completed += OnGreetStoryboardCompleted;
         _greetStoryboard.Begin();
 
-        _greetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(GreetingHoldSeconds) };
+        _greetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(GreetingHoldSeconds + GreetingFadeSeconds) };
         _greetTimer.Tick += (_, _) => EndStartupGreeting();
         _greetTimer.Start();
     }
 
-    void StyleGreetingEyes()
+    // Smoothly morphs the collapsed S-curve pill between the compact eyes width and the wide
+    // greeting width. UpdateNotchGeometry rebuilds the S-curve path for every frame of the
+    // width animation via Notch_SizeChanged.
+    void AnimateGreetingWidth(bool expand)
     {
-        var eyeBrush = Br(EyeColors[_st.EyeStyle % EyeColors.Length]);
-        GreetingLeftEye.Fill = eyeBrush;
-        GreetingRightEye.Fill = eyeBrush;
-        double size = 28;
-        double ear = Math.Min(6, size * 0.2), radius = Math.Min(10, size * 0.34), h = size - radius;
+        if (_open || IsDesktopMode) return;
+        double target = expand
+            ? Math.Max(_st.NotchWidth, _greetingWidth)
+            : (_greetingActive && _greetingWidth > 0 ? Math.Max(_st.NotchWidth, _greetingWidth) : _st.NotchWidth);
+        _lastW = target;
+        if (!_st.EnableAnimations || _saver)
+        {
+            Notch.BeginAnimation(WidthProperty, null);
+            Notch.Width = target;
+            UpdateNotchGeometry();
+            return;
+        }
+        var dur = TimeSpan.FromSeconds(GreetingExpandSeconds);
+        var ease = new CubicEase { EasingMode = expand ? EasingMode.EaseOut : EasingMode.EaseInOut };
+        Notch.BeginAnimation(WidthProperty, new DoubleAnimation(target, dur) { EasingFunction = ease });
+    }
+
+    // Crisp notch mark for the greeting: a white-outlined S-curve pill (same ear/radius proportions
+    // as the real notch, drawn at 36x26) so the icon reads clearly on the matte dark pill.
+    void StyleGreetingMark()
+    {
+        double w = GreetingIconWidth, h = GreetingMarkHeight;
+        double ear = Math.Min(7, w * 0.2);
+        double radius = Math.Min(11, Math.Min(h * 0.45, (w - 2 * ear) / 2));
+        double earHeight = Math.Max(0, h - radius);
+        double bottomY = h - radius;
         const double k = 0.55228475;
-        double topCx = ear * 0.65, sideCy = ear * 0.35;
+        double topCx = ear * 0.65, sideCy = earHeight * 0.35;
         var fig = new PathFigure { StartPoint = new Point(0, 0), IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new BezierSegment(new Point(topCx, 0), new Point(ear, sideCy), new Point(ear, ear), true));
-        fig.Segments.Add(new LineSegment(new Point(ear, h), true));
-        fig.Segments.Add(new BezierSegment(new Point(ear, h + radius * k), new Point(ear + radius * (1 - k), size), new Point(ear + radius, size), true));
-        fig.Segments.Add(new LineSegment(new Point(size - ear - radius, size), true));
-        fig.Segments.Add(new BezierSegment(new Point(size - ear - radius * (1 - k), size), new Point(size - ear, h + radius * k), new Point(size - ear, h), true));
-        fig.Segments.Add(new LineSegment(new Point(size - ear, ear), true));
-        fig.Segments.Add(new BezierSegment(new Point(size - ear, sideCy), new Point(size - topCx, 0), new Point(size, 0), true));
+        fig.Segments.Add(new BezierSegment(new Point(topCx, 0), new Point(ear, sideCy), new Point(ear, earHeight), true));
+        fig.Segments.Add(new LineSegment(new Point(ear, bottomY), true));
+        fig.Segments.Add(new BezierSegment(new Point(ear, bottomY + radius * k), new Point(ear + radius * (1 - k), h), new Point(ear + radius, h), true));
+        fig.Segments.Add(new LineSegment(new Point(w - ear - radius, h), true));
+        fig.Segments.Add(new BezierSegment(new Point(w - ear - radius * (1 - k), h), new Point(w - ear, bottomY + radius * k), new Point(w - ear, bottomY), true));
+        fig.Segments.Add(new LineSegment(new Point(w - ear, earHeight), true));
+        fig.Segments.Add(new BezierSegment(new Point(w - ear, sideCy), new Point(w - topCx, 0), new Point(w, 0), true));
         var geo = new PathGeometry();
         geo.Figures.Add(fig);
         geo.Freeze();
         GreetingShape.Data = geo;
     }
 
-    void EndStartupGreeting()
+    // Measures the greeting (icon + gap + text) at its real typography and adds balanced padding so
+    // the expanded S-curve pill fits it without clipping or tight edges.
+    double MeasureGreetingWidth(string message)
     {
-        // When the hold timer fires, leave the fade-out storyboard running so the pill
-        // collapses smoothly; only detach it afterwards.
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var typeface = new Typeface(GreetingText.FontFamily, GreetingText.FontStyle,
+            GreetingText.FontWeight, GreetingText.FontStretch);
+        var formatted = new FormattedText(message, System.Globalization.CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight, typeface, GreetingText.FontSize, Brushes.White, dpi);
+        double content = GreetingIconWidth + GreetingIconGap + formatted.WidthIncludingTrailingWhitespace;
+        double width = GreetingPadLeft + content + GreetingPadRight;
+        // Never narrower than the compact eyes pill, never wider than the expanded card.
+        return Math.Ceiling(Math.Clamp(width, _st.NotchWidth, 760));
+    }
+
+    void EndStartupGreeting(bool showTimeBatteryAfter = false)
+    {
         if (!_greetingActive) return;
-        _greetingActive = false;
+        // When the hold timer fires, leave the fade-out storyboard running so the pill
+        // collapses smoothly; only detach it afterwards. The width morph back to the
+        // compact eyes pill runs via AnimateGreetingWidth (UpdateNotchGeometry rebuilds
+        // the S-curve from the animated width via Notch_SizeChanged).
         _greetTimer?.Stop();
         _greetTimer = null;
         Greeting.Visibility = Visibility.Collapsed;
         _statusKey = "";
-        RefreshCollapsed();
         if (_greetStoryboard != null)
         {
             // The storyboard finishes the fade-out on its own; its Completion handler removes
             // the animated Opacity so the panel collapses cleanly.
             _greetStoryboard = null;
-            return;
         }
-        ResetGreetingOpacity();
+        else
+        {
+            ResetGreetingOpacity();
+        }
+        EndStartupGreetingCollapse();
+    }
+
+    // Restores the compact eyes pill after a finished greeting (smooth width morph), unless the
+    // user already expanded the panel or another pill (Focus timer, toast, download, music) has
+    // taken over the collapsed pill.
+    void EndStartupGreetingCollapse()
+    {
+        // Leave any other state (expanded panel, toast, Focus timer, download, music) alone;
+        // never override it with the compact eyes pill.
+        if (!IsCollapsedPillFree()) return;
+        _greetingActive = false;
+        _greetingWidth = 0;
+        RefreshCollapsed();
+        AnimateGreetingWidth(expand: false);
+        // Keep the S-curve geometry growing/shrinking with the animated width for this morph.
+        _ = Dispatcher.BeginInvoke(new Action(UpdateNotchGeometry), DispatcherPriority.Render);
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsCollapsedPillFree() && !_greetingActive && !_timeBatteryActive) UpdateNotchGeometry();
+        }), DispatcherPriority.ContextIdle);
     }
 
     // Removes the storyboard's animated Opacity so the collapsed panel returns to rest.
@@ -756,23 +936,257 @@ public partial class MainWindow : Window
     // Immediately drops the greeting (e.g. when the notch expands or a toast takes over).
     void HideGreeting()
     {
+        if (_greetDelayTimer != null)
+        {
+            _greetDelayTimer.Stop();
+            _greetDelayTimer = null;
+        }
         if (_greetTimer != null)
         {
             _greetTimer.Stop();
             _greetTimer = null;
         }
+        _greetingActive = false;
         // Stop the storyboard's clock (rather than BeginAnimation(fadeIn)) so a fade-out that is
         // still running right after EndStartupGreeting is not cut short; its Completion handler
         // detaches the animated Opacity afterwards.
         _greetStoryboard?.Stop();
         _greetStoryboard = null;
         Greeting.Opacity = 0;
+        _greetingWidth = 0;
         SetVisible(Greeting, false);
+        AnimateCollapsedWidth();
+    }
+
+    // Clears any finished greeting state (not mid-show) so a fresh greeting can start, without
+    // stopping the delay timer that is currently invoking the greeting.
+    void ResetFinishedGreeting()
+    {
+        if (_greetTimer != null)
+        {
+            _greetTimer.Stop();
+            _greetTimer = null;
+        }
+        _greetingActive = false;
+        _greetStoryboard?.Stop();
+        _greetStoryboard = null;
+        Greeting.BeginAnimation(OpacityProperty, null);
+        Greeting.Opacity = 0;
+        _greetingWidth = 0;
+        SetVisible(Greeting, false);
+    }
+
+    // Compact the pill back to the current collapsed width (eyes, or the next queued pill) when a
+    // pill is dismissed early (expand, toast, desktop mode) so no wide pill is left behind.
+    void AnimateCollapsedWidth()
+    {
+        if (_open || IsDesktopMode || Math.Abs(CollapsedWidth - _lastW) <= 1) return;
+        _lastW = CollapsedWidth;
+        var dur = AnimationDuration;
+        Notch.BeginAnimation(WidthProperty, new DoubleAnimation(_lastW, dur) { EasingFunction = _greetEase });
     }
 
     void StopStartupGreeting()
     {
+        _timeBatteryQueued = false;
         HideGreeting();
+    }
+
+    // ---------- Time + Battery pill ----------
+
+    // True when the collapsed pill is in its idle eyes state, so the Time + Battery pill can
+    // take over without overriding a toast, Focus timer, download or music pill.
+    bool IsCollapsedPillFree()
+    {
+        if (IsDesktopMode || _open || _st.VisibilityMode is "Hidden" or "Minimal") return false;
+        if (_bannerTitle != null && DateTime.Now < _bannerUntil) return false;
+        if (_timerRunning) return false;
+        if (!string.IsNullOrEmpty(_dl)) return false;
+        if (_st.MusicInNotch && _playing) return false;
+        return true;
+    }
+
+    // Single DispatcherTimer driving the periodic Time + Battery rotation; the 1 s slow tick
+    // counts ticks and fires the pill only when the notch is idle.
+    void StartPillRotation()
+    {
+        _pillRotateTimer?.Stop();
+        _pillRotateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _pillRotateTicks = 0;
+        _pillRotateTimer.Start();
+        _pillRotationArmed = true;
+    }
+
+    void MaybeRotateTimeBatteryPill()
+    {
+        if (!_pillRotationArmed) return;
+        _pillRotationArmed = false;
+        _pillRotateTicks = 0;
+        if (!_st.TimeBatteryPillEnabled) return;
+        if (_greetingActive || _timeBatteryActive || _timeBatteryQueued) return;
+        if (!IsCollapsedPillFree()) return;
+        StartTimeBattery();
+    }
+
+    // Shows the Time + Battery pill in place of the idle eyes for a few seconds.
+    void StartTimeBattery()
+    {
+        if (!_st.TimeBatteryPillEnabled || !IsCollapsedPillFree()) return;
+        if (_greetingActive || _timeBatteryActive) return;
+
+        DismissCollapsedPills();
+        _pillTimer?.Stop();
+        _pillTimer = null;
+        // Re-arm the periodic rotation for after this pill ends.
+        _pillRotationArmed = _pillRotateTimer != null;
+        _timeBatteryActive = true;
+        _timeBatteryState = -1;
+        UpdateTimeBatteryPill();
+        _timeBatteryWidth = MeasurePillWidth();
+        _statusKey = "";
+        RefreshCollapsed();
+
+        TimeBatteryPill.BeginAnimation(OpacityProperty, null);
+        TimeBatteryPill.Opacity = 0;
+        if (!_st.EnableAnimations || _saver)
+        {
+            TimeBatteryPill.Opacity = 1;
+            _pillTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(TimeBatteryHoldSeconds) };
+            _pillTimer.Tick += (_, _) => EndTimeBattery();
+            _pillTimer.Start();
+            return;
+        }
+
+        var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.3))
+        {
+            EasingFunction = _greetEase,
+            FillBehavior = FillBehavior.HoldEnd
+        };
+        var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(GreetingFadeSeconds))
+        {
+            BeginTime = TimeSpan.FromSeconds(TimeBatteryHoldSeconds),
+            EasingFunction = _greetEase,
+            FillBehavior = FillBehavior.HoldEnd
+        };
+        Storyboard.SetTarget(fadeIn, TimeBatteryPill);
+        Storyboard.SetTargetProperty(fadeIn, new PropertyPath(OpacityProperty));
+        Storyboard.SetTarget(fadeOut, TimeBatteryPill);
+        Storyboard.SetTargetProperty(fadeOut, new PropertyPath(OpacityProperty));
+        _timeBatteryStoryboard = new Storyboard();
+        _timeBatteryStoryboard.Children.Add(fadeIn);
+        _timeBatteryStoryboard.Children.Add(fadeOut);
+        _timeBatteryStoryboard.Completed += OnTimeBatteryStoryboardCompleted;
+        _timeBatteryStoryboard.Begin();
+
+        _pillTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(TimeBatteryHoldSeconds + GreetingFadeSeconds) };
+        _pillTimer.Tick += (_, _) => EndTimeBattery();
+        _pillTimer.Start();
+    }
+
+    void EndTimeBattery()
+    {
+        if (!_timeBatteryActive) return;
+        _timeBatteryActive = false;
+        _pillTimer?.Stop();
+        _pillTimer = null;
+        SetVisible(TimeBatteryPill, false);
+        _statusKey = "";
+        RefreshCollapsed();
+        ResetTimeBatteryOpacity();
+        _pillRotateTicks = 0;
+        _pillRotationArmed = _pillRotateTimer != null;
+    }
+
+    void OnTimeBatteryStoryboardCompleted(object? sender, EventArgs e)
+    {
+        if (_timeBatteryStoryboard != null && ReferenceEquals(sender, _timeBatteryStoryboard)) ResetTimeBatteryOpacity();
+    }
+
+    // Removes the storyboard's animated Opacity so the hidden pill returns to rest.
+    void ResetTimeBatteryOpacity()
+    {
+        TimeBatteryPill.BeginAnimation(OpacityProperty, null);
+        TimeBatteryPill.Opacity = 0;
+    }
+
+    // Immediately drops the Time + Battery pill (expand, toast, desktop mode, manual takeover).
+    void HideTimeBattery()
+    {
+        if (_pillTimer != null)
+        {
+            _pillTimer.Stop();
+            _pillTimer = null;
+        }
+        _timeBatteryStoryboard?.Stop();
+        _timeBatteryStoryboard = null;
+        if (_timeBatteryActive)
+        {
+            _timeBatteryActive = false;
+            TimeBatteryPill.Opacity = 0;
+            _timeBatteryWidth = 0;
+            SetVisible(TimeBatteryPill, false);
+            _statusKey = "";
+            AnimateCollapsedWidth();
+        }
+        _pillRotateTicks = 0;
+        if (_pillRotateTimer != null) _pillRotationArmed = true;
+    }
+
+    // Refreshes the local time, battery fill and charging indicator inside the pill.
+    void UpdateTimeBatteryPill()
+    {
+        string time = DateTime.Now.ToString("h:mm tt", CultureInfo.InvariantCulture);
+        int percent = -1;
+        bool onAc = false;
+        if (GetSystemPowerStatus(out var status))
+        {
+            if (status.Percent != 255) percent = Math.Clamp((int)status.Percent, 0, 100);
+            onAc = status.AC == 1;
+        }
+        int fillLevel = percent < 0 ? 100 : (int)(Math.Round(percent / 5.0) * 5);
+        bool charging = percent >= 0 && onAc;
+        int state = (percent < 0 ? -2 : percent) * 4 + (charging ? 2 : 0) + (onAc ? 1 : 0);
+
+        if (PillTimeText.Text != time) PillTimeText.Text = time;
+        if (state != _timeBatteryState)
+        {
+            _timeBatteryState = state;
+            string batteryText = percent < 0 ? "AC" : percent.ToString(CultureInfo.InvariantCulture);
+            if (PillBatteryText.Text != batteryText) PillBatteryText.Text = batteryText;
+            bool low = percent >= 0 && percent <= 20 && !onAc;
+            var fillBrush = Br(low ? "#FF6B6B" : charging ? "#9AE6B4" : "#F2F2F3");
+            PillBatteryFill.Background = fillBrush;
+            PillBatteryFill.Visibility = percent < 0 ? Visibility.Collapsed : Visibility.Visible;
+            double fillWidth = Math.Max(0, (PillBatteryIconWidth - 4.4) * Math.Clamp(fillLevel / 100.0, 0.0, 1.0));
+            PillBatteryFill.Width = fillWidth;
+            SetVisible(PillChargeBolt, charging && percent < 100);
+        }
+    }
+
+    // Measures the pill at its real typography (time column + divider + battery icon/percent/bolt)
+    // and adds balanced side padding so the S-curve notch fits it with zero clipping.
+    double MeasurePillWidth()
+    {
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var culture = CultureInfo.InvariantCulture;
+        var timeTypeface = new Typeface(PillTimeText.FontFamily, PillTimeText.FontStyle, PillTimeText.FontWeight, PillTimeText.FontStretch);
+        var batteryTypeface = new Typeface(PillBatteryText.FontFamily, PillBatteryText.FontStyle, PillBatteryText.FontWeight, PillBatteryText.FontStretch);
+        string time = DateTime.Now.ToString("h:mm tt", culture);
+        int percent = 100;
+        bool charging = false;
+        if (GetSystemPowerStatus(out var status))
+        {
+            if (status.Percent != 255) percent = Math.Clamp((int)status.Percent, 0, 100);
+            charging = status.Percent != 255 && status.AC == 1 && percent < 100;
+        }
+        var timeFormatted = new FormattedText(time, culture, FlowDirection.LeftToRight, timeTypeface, PillTimeText.FontSize, Brushes.White, dpi);
+        string batteryLabel = percent < 0 ? "AC" : percent.ToString(culture);
+        var batteryFormatted = new FormattedText(batteryLabel, culture, FlowDirection.LeftToRight, batteryTypeface, PillBatteryText.FontSize, Brushes.White, dpi);
+        double timeColumn = Math.Max(PillTimeColumnWidth, Math.Ceiling(timeFormatted.WidthIncludingTrailingWhitespace) + 10);
+        double batteryColumn = PillBatteryIconWidth + PillBatteryIconGap + Math.Ceiling(batteryFormatted.WidthIncludingTrailingWhitespace) + 4
+            + (charging ? PillBoltGap + PillBoltWidth : 0);
+        double width = PillSidePad + timeColumn + 16 + PillDividerWidth + 16 + batteryColumn + PillSidePad;
+        return Math.Ceiling(Math.Clamp(width, _st.NotchWidth, 760));
     }
 
     void ShowBanner(string text, int seconds = 4) => ShowToast("", text, "", seconds);
@@ -834,7 +1248,7 @@ public partial class MainWindow : Window
     {
         if (i != 1) StopClipVideoPlayback();
         _cur = i;
-        string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock" };
+        string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock", "Translate" };
         HeaderTitleText.Text = titles[i];
         HeaderTitleSeparator.Text = i == 2
             ? $" | {_notes.Count} {(_notes.Count == 1 ? "note" : "notes")}"
@@ -860,6 +1274,7 @@ public partial class MainWindow : Window
             _ = LoadRates();
         }
         if (i == 10) { BuildWorldClockRows(); UpdateWorldClockPage(); }
+        if (i == 11) OnTranslateTabShown();
         if (i == 4)
         {
             _ = EnsureHolidaysLoaded();
@@ -1253,6 +1668,7 @@ public partial class MainWindow : Window
         ApplyInvisible();
         ApplyEdgeLight();
         AnimBtn.Content = "Animations: " + (_st.EnableAnimations ? "On" : "Off");
+        StartPillRotation();
         StartupBtn.Content = IsStartup() ? "Startup: On" : "Startup: Off";
         CityBox.Text = _st.City;
         WeatherCityName.Text = string.IsNullOrWhiteSpace(_st.City) ? "Choose a city" : _st.City;
@@ -1287,6 +1703,14 @@ public partial class MainWindow : Window
         ApplyScale();
     }
     void Invis_Click(object sender, RoutedEventArgs e) { _st.Invisible = !_st.Invisible; _st.Save(); ApplyInvisible(); }
+    void PeriodicPill_Click(object sender, RoutedEventArgs e)
+    {
+        _st.TimeBatteryPillEnabled = !_st.TimeBatteryPillEnabled;
+        _st.Save();
+        PeriodicPillBtn.Content = "Time & battery pill: " + (_st.TimeBatteryPillEnabled ? "On" : "Off");
+        if (!_st.TimeBatteryPillEnabled) HideTimeBattery();
+        StartPillRotation();
+    }
     void Anim_Click(object sender, RoutedEventArgs e)
     {
         _st.EnableAnimations = !_st.EnableAnimations;

@@ -37,7 +37,7 @@ installs to `%LOCALAPPDATA%\MyNotch\app` and starts MyNotch.
   powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest 'https://raw.githubusercontent.com/SriSarun/My_Notch/main/scripts/register-startup.ps1' -OutFile \"$env:TEMP\register-startup.ps1\"; & \"$env:TEMP\register-startup.ps1\""
   ```
 
-  This registers the **MyNotch AutoStart** Task Scheduler task (10-minute delay after logon,
+  This registers the **MyNotch AutoStart** Task Scheduler task (20-second delay after logon,
   single-instance safe, logs to `%LOCALAPPDATA%\MyNotch\logs\startup.log`) and creates a
   **Start Menu → MyNotch** shortcut you can pin to the taskbar. Add `-IncludeStartupShortcut`
   to also create `shell:startup\MyNotch.lnk` for an instant start at logon.
@@ -79,7 +79,7 @@ Useful flags:
   `Alt+Shift+Space`, MyNotch falls back to `Ctrl+Alt+Shift+Space` then `Win+Shift+Space`.
 - **Single instance:** launching MyNotch again (shortcut, `--show`, or the logon wrapper) just
   brings the running window forward — even if it was hidden, minimized or saved off-screen.
-- **10-minute rule:** the logon auto-start waits 10 minutes (`Start-Sleep -Seconds 600`) before
+- **20-second rule:** the logon auto-start waits 20 seconds (`Start-Sleep -Seconds 20`) before
   starting MyNotch; holiday alerts also respect a 10-minute startup delay and max 3/day persisted cap.
 - **Manual update from a checkout:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\publish-mynotch.ps1`
   builds locally; see `DEPLOY.md`.

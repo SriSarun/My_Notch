@@ -400,6 +400,10 @@
                                     <CheckBox x:Name="EyesEnabledCheck" Style="{StaticResource SwitchCheck}" Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="0,0,0,14">
                                         <StackPanel><TextBlock Text="Eyes" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Animated eyes that follow your cursor." Foreground="#A0A0A5" Margin="0,4,0,0"/></StackPanel>
                                     </CheckBox>
+
+                                    <CheckBox x:Name="TimeBatteryPillCheck" Style="{StaticResource SwitchCheck}" Checked="Setting_Changed" Unchecked="Setting_Changed" Margin="0,0,0,14">
+                                        <StackPanel><TextBlock Text="Time &amp; battery pill" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="Shows the local time and battery for a few seconds after launch and every few minutes." Foreground="#A0A0A5" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel>
+                                    </CheckBox>
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

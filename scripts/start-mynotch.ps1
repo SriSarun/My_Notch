@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Hidden logon wrapper that waits 10 minutes (default), then starts MyNotch if no instance is running.
+    Hidden logon wrapper that waits 20 seconds (default), then starts MyNotch if no instance is running.
 
 .DESCRIPTION
     Invoked by the "MyNotch AutoStart" Task Scheduler task:
         powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<path>\start-mynotch.ps1"
 
-    The 10-minute delay (Start-Sleep -Seconds 600) is the default for a normal boot.
+    The 20-second delay (Start-Sleep -Seconds 20) is the default for a normal logon.
     Pass -NoDelay to start immediately (for testing).
 
     Respects the single-instance mutex (Local\MyNotch.SingleInstance): if another instance
@@ -19,7 +19,7 @@
     so a failed boot is immediately diagnosable.
 
 .PARAMETER DelaySeconds
-    Seconds to wait before launching. Default 600 (10 minutes). Ignored when -NoDelay is set.
+    Seconds to wait before launching. Default 20. Ignored when -NoDelay is set.
 
 .PARAMETER ExePath
     MyNotch.exe to launch. Defaults to %LOCALAPPDATA%\MyNotch\app\MyNotch.exe.
@@ -29,7 +29,7 @@
 #>
 [CmdletBinding()]
 param(
-    [int]$DelaySeconds = 600,
+    [int]$DelaySeconds = 20,
     [string]$ExePath = '',
     [switch]$NoDelay
 )
@@ -67,7 +67,7 @@ try {
 Write-StartupLog "----- MyNotch startup wrapper invoked (pid $PID, user $env:USERNAME) -----"
 Write-StartupLog "DelaySeconds=$DelaySeconds NoDelay=$($NoDelay.IsPresent) ExePath=`"$ExePath`""
 
-# Default 10-minute startup delay (Start-Sleep -Seconds 600); skipped with -NoDelay / -DelaySeconds 0.
+# Default 20-second startup delay (Start-Sleep -Seconds 20); skipped with -NoDelay / -DelaySeconds 0.
 if ($DelaySeconds -gt 0) {
     Write-StartupLog "Sleep start: waiting $DelaySeconds second(s) after logon"
     Start-Sleep -Seconds $DelaySeconds

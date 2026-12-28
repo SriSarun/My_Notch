@@ -580,25 +580,56 @@
 				</Grid>
 			</StackPanel>
 
-			<!-- Closed: time-based startup greeting (shown next to the eyes, then fades out) -->
+			<!-- Closed: time-based startup greeting (shown with the eyes, then fades out) -->
 			<StackPanel x:Name="Greeting" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
-						Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Margin="0,0,14,0">
-				<Grid Width="28" Height="28" Margin="0,0,7,0" VerticalAlignment="Center">
-					<Path x:Name="GreetingShape" Fill="#0D0E11"/>
-					<StackPanel x:Name="GreetingEyes" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
-						<Grid x:Name="GreetingLeftEyeContainer" Width="5" Height="8" Margin="0,0,4,0">
-							<Ellipse x:Name="GreetingLeftEye" Fill="White"/>
-							<Ellipse Width="2.4" Height="3.4" Fill="Black" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-						</Grid>
-						<Grid x:Name="GreetingRightEyeContainer" Width="5" Height="8">
-							<Ellipse x:Name="GreetingRightEye" Fill="White"/>
-							<Ellipse Width="2.4" Height="3.4" Fill="Black" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-						</Grid>
+						Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Margin="0,0,10,0">
+				<!-- Notch mark: crisp white S-curve pill with dark eyes on the matte dark notch -->
+				<Grid Width="36" Height="26" Margin="0,0,10,0" VerticalAlignment="Center">
+					<Path x:Name="GreetingShape" Fill="#0D0E11" Stroke="#FFFFFF" StrokeThickness="1.6"
+						  Stretch="Fill" RenderOptions.EdgeMode="Unspecified" SnapsToDevicePixels="True" UseLayoutRounding="True"/>
+					<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+						<Ellipse x:Name="GreetingLeftEye" Width="6" Height="9.5" Fill="#FFFFFF" Margin="0,0,5.5,0"/>
+						<Ellipse x:Name="GreetingRightEye" Width="6" Height="9.5" Fill="#FFFFFF"/>
 					</StackPanel>
 				</Grid>
-				<TextBlock x:Name="GreetingText" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="13"
-						   FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+				<TextBlock x:Name="GreetingText" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="21"
+						   FontWeight="Bold" VerticalAlignment="Center"
+						   TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"/>
 			</StackPanel>
+
+			<!-- Closed: Time + Battery pill (local time on the left, battery icon + % on the right) -->
+			<Grid x:Name="TimeBatteryPill" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+				  IsHitTestVisible="False" RenderOptions.ClearTypeHint="Enabled">
+				<Grid x:Name="TimeBatteryBar" Margin="0,0,0,1">
+					<Border x:Name="PillDivider" Width="1" Height="12" Background="#2C2F36" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1"/>
+					<Grid HorizontalAlignment="Stretch" VerticalAlignment="Center">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="Auto" MinWidth="84"/>
+							<ColumnDefinition Width="Auto"/>
+						</Grid.ColumnDefinitions>
+						<TextBlock x:Name="PillTimeText" Grid.Column="0" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="14"
+							       FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Center"
+							       TextOptions.TextFormattingMode="Ideal" RenderOptions.ClearTypeHint="Enabled"/>
+						<StackPanel x:Name="PillBattery" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+							        HorizontalAlignment="Center" Margin="0,0,0,0">
+							<Grid Width="17" Height="12" VerticalAlignment="Center">
+								<Path x:Name="PillBatteryShell" Width="14" Height="10" HorizontalAlignment="Left" VerticalAlignment="Center"
+								      Stretch="Fill" Stroke="#C6C8D0" StrokeThickness="1.2" Data="M1,0.5 H11.5 A1.5,1.5 0 0 1 13,2 V8 A1.5,1.5 0 0 1 11.5,9.5 H1 A1.5,1.5 0 0 1 -0.5,8 V2 A1.5,1.5 0 0 1 1,0.5 Z"/>
+								<Border x:Name="PillBatteryCap" Width="2" Height="4.4" CornerRadius="0.8,0.8,0.8,0.8" Background="#C6C8D0"
+								        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,-0.5,0"/>
+								<Border x:Name="PillBatteryFill" Background="#F2F2F3" CornerRadius="1.2" HorizontalAlignment="Left" VerticalAlignment="Center" Height="6.6"
+								        Margin="1.6,0,0,0" Width="0"/>
+							</Grid>
+							<TextBlock x:Name="PillBatteryText" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold"
+								       VerticalAlignment="Center" Margin="5,0,0,0" TextOptions.TextFormattingMode="Ideal"/>
+							<Path x:Name="PillChargeBolt" Width="11" Height="13" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+							      Fill="#DDDEE5" Stretch="Fill" Data="M6.5,0 L0,7.2 H4.4 L2.8,13 L9.5,5.6 H5.1 Z"/>
+						</StackPanel>
+					</Grid>
+				</Grid>
+			</Grid>
+
+
 
 			<!-- Closed: banner / timer / download text -->
 			<StackPanel x:Name="StatusBar" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
@@ -1825,6 +1856,137 @@
 						</Border>
 					</Grid>
 
+					<!-- TRANSLATE -->
+					<Grid x:Name="TabTranslate" Visibility="Collapsed">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="1.05*"/>
+							<ColumnDefinition Width="1*"/>
+						</Grid.ColumnDefinitions>
+						<!-- Input card -->
+						<Border Grid.Column="0" Style="{StaticResource Card}" Padding="14" Margin="6">
+							<Grid>
+								<Grid.RowDefinitions>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="*"/>
+									<RowDefinition Height="Auto"/>
+								</Grid.RowDefinitions>
+								<Grid Margin="0,0,0,8">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="Auto"/>
+									</Grid.ColumnDefinitions>
+									<TextBlock Text="SOURCE" Style="{StaticResource Cap}" Margin="0" VerticalAlignment="Center"/>
+									<Button x:Name="TranslatePasteButton" Grid.Column="1" Style="{StaticResource Pill}" Content="Paste" Click="TranslatePaste_Click" Padding="9,3" Margin="0,0,4,0" FontSize="12.5" ToolTip="Paste from clipboard"/>
+									<Button x:Name="TranslateClearButton" Grid.Column="2" Style="{StaticResource Pill}" Content="Clear" Click="TranslateClear_Click" Padding="9,3" Margin="0" FontSize="12.5" ToolTip="Clear input and output"/>
+								</Grid>
+								<StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+									<TextBlock Text="From" Foreground="#8C8E9A" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+									<ComboBox x:Name="TranslateSourceCombo" Style="{StaticResource CompactComboBox}" Width="128" Height="28" MaxDropDownHeight="150" SelectionChanged="TranslateLanguage_SelectionChanged" ToolTip="Source language"/>
+								</StackPanel>
+								<Border Grid.Row="2" Background="#101116" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="12" Padding="2">
+									<Grid>
+										<TextBox x:Name="TranslateInput" TextChanged="TranslateInput_TextChanged" PreviewKeyDown="TranslateInput_PreviewKeyDown" Background="Transparent" BorderThickness="0"
+												 Foreground="#FFFFFF" CaretBrush="#FFFFFF" SelectionBrush="#3B82F6" SelectionOpacity="0.4"
+												 FontFamily="Segoe UI, Nirmala UI, Leelawadee UI" FontSize="15" Padding="8,7"
+												 AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+												 VerticalContentAlignment="Top" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+												 AutomationProperties.Name="Text to translate"/>
+										<TextBlock x:Name="TranslateInputPlaceholder" Text="Type or paste text to translate..." Foreground="#6E7180"
+												   FontFamily="Segoe UI, Nirmala UI, Leelawadee UI" FontSize="14" Margin="11,9,10,0" VerticalAlignment="Top" IsHitTestVisible="False"/>
+									</Grid>
+								</Border>
+								<Grid Grid.Row="3" Margin="0,9,0,0">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="Auto"/>
+									</Grid.ColumnDefinitions>
+									<TextBlock Text="To" Foreground="#8C8E9A" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+									<ComboBox x:Name="TranslateTargetCombo" Grid.Column="1" Style="{StaticResource CompactComboBox}" Width="116" Height="28" MaxDropDownHeight="150" SelectionChanged="TranslateLanguage_SelectionChanged" ToolTip="Target language"/>
+									<Button x:Name="TranslateSwapButton" Grid.Column="3" Style="{StaticResource Pill}" Click="TranslateSwap_Click" Padding="9,7" Margin="0,0,5,0" ToolTip="Swap source and target languages" AutomationProperties.Name="Swap languages">
+										<Viewbox Width="15" Height="15">
+											<Canvas Width="24" Height="24">
+												<Path Data="M4,9 H19 M15.5,5.5 L19,9 L15.5,12.5 M20,15 H5 M8.5,11.5 L5,15 L8.5,18.5"
+													  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+											</Canvas>
+										</Viewbox>
+									</Button>
+									<Button x:Name="TranslateGoButton" Grid.Column="4" Style="{StaticResource PillPrimary}" Content="Translate" Click="TranslateGo_Click" Padding="13,5" Margin="0" FontSize="13" ToolTip="Translate now (Ctrl+Enter)"/>
+								</Grid>
+							</Grid>
+						</Border>
+						<!-- Output card -->
+						<Border Grid.Column="1" Style="{StaticResource Card}" Padding="14" Margin="6">
+							<Grid>
+								<Grid.RowDefinitions>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="*"/>
+									<RowDefinition Height="Auto"/>
+								</Grid.RowDefinitions>
+								<Grid Margin="0,0,0,8">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="Auto"/>
+										<ColumnDefinition Width="Auto"/>
+									</Grid.ColumnDefinitions>
+									<TextBlock x:Name="TranslateOutputHeader" Text="TRANSLATION" Style="{StaticResource Cap}" Margin="0" VerticalAlignment="Center"/>
+									<Button x:Name="TranslateRecentButton" Grid.Column="1" Style="{StaticResource Pill}" Content="Recent" Click="TranslateRecentToggle_Click" Padding="9,3" Margin="0,0,4,0" FontSize="12.5" ToolTip="Show recent translations"/>
+									<Button x:Name="TranslateCopyButton" Grid.Column="2" Style="{StaticResource Pill}" Content="Copy" Click="TranslateCopy_Click" Padding="9,3" Margin="0" FontSize="12.5" ToolTip="Copy translation"/>
+								</Grid>
+								<Border Grid.Row="1" Background="#101116" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="12" Padding="2">
+									<Grid>
+										<Grid x:Name="TranslateOutputView">
+											<TextBox x:Name="TranslateOutput" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+													 Foreground="#FFFFFF" CaretBrush="#FFFFFF" SelectionBrush="#3B82F6" SelectionOpacity="0.4"
+													 FontFamily="Segoe UI, Nirmala UI, Leelawadee UI" FontSize="15" Padding="8,7"
+													 AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+													 VerticalContentAlignment="Top" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"
+													 AutomationProperties.Name="Translation"/>
+											<TextBlock x:Name="TranslateOutputPlaceholder" Text="Translation appears here" Foreground="#6E7180"
+													   FontFamily="Segoe UI, Nirmala UI, Leelawadee UI" FontSize="14" Margin="11,9,10,0" VerticalAlignment="Top" IsHitTestVisible="False"/>
+										</Grid>
+										<ListBox x:Name="TranslateRecentList" Visibility="Collapsed" Background="Transparent" BorderThickness="0" Padding="2"
+												 SelectionChanged="TranslateRecent_SelectionChanged"
+												 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+											<ListBox.ItemContainerStyle>
+												<Style TargetType="ListBoxItem">
+													<Setter Property="Background" Value="Transparent"/>
+													<Setter Property="BorderThickness" Value="0"/>
+													<Setter Property="Padding" Value="0"/>
+													<Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+													<Setter Property="Template">
+														<Setter.Value>
+															<ControlTemplate TargetType="ListBoxItem">
+																<ContentPresenter/>
+															</ControlTemplate>
+														</Setter.Value>
+													</Setter>
+												</Style>
+											</ListBox.ItemContainerStyle>
+											<ListBox.ItemTemplate>
+												<DataTemplate>
+													<Border Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="9" Padding="8,6" Margin="2,2,2,4">
+														<StackPanel>
+															<TextBlock Text="{Binding InputPreview}" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI, Nirmala UI, Leelawadee UI"/>
+															<TextBlock Text="{Binding OutputPreview}" Foreground="#A1A1AA" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" FontFamily="Segoe UI, Nirmala UI, Leelawadee UI"/>
+															<TextBlock Text="{Binding Meta}" Foreground="#6E7180" FontSize="10.5" Margin="0,2,0,0"/>
+														</StackPanel>
+													</Border>
+												</DataTemplate>
+											</ListBox.ItemTemplate>
+										</ListBox>
+									</Grid>
+								</Border>
+								<TextBlock x:Name="TranslateStatus" Grid.Row="2" Text="Ready" Foreground="#8C8E9A" FontSize="11.5" Margin="2,7,2,0"
+										   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+							</Grid>
+						</Border>
+					</Grid>
+
 					<!-- SETTINGS (Also accessible via separate Settings Window) -->
 					<Grid x:Name="TabSettings" Visibility="Collapsed">
 						<Border Style="{StaticResource Card}">
@@ -1839,6 +2001,7 @@
 									<Button x:Name="TrayHintBtn" Style="{StaticResource Pill}" Content="Send to tray" Click="TrayHide_Click"/>
 									<Button x:Name="InvisBtn" Style="{StaticResource Pill}" Content="Hidden from screen share: Off" Click="Invis_Click"/>
 									<Button x:Name="AnimBtn" Style="{StaticResource Pill}" Content="Animations: On" Click="Anim_Click"/>
+									<Button x:Name="PeriodicPillBtn" Style="{StaticResource Pill}" Content="Time &amp; battery pill: On" Click="PeriodicPill_Click"/>
 									<Button x:Name="NotificationsBtn" Style="{StaticResource Pill}" Content="Enable Windows notifications" Click="Notifications_Click"/>
 									<Button Style="{StaticResource Pill}" Content="Exit" Click="Exit_Click"/>
 								</WrapPanel>
@@ -1872,6 +2035,20 @@
 						<Button x:Name="T6" Content="&#xE753;" ToolTip="Weather, world clock and Bluetooth battery" Style="{StaticResource DockBtn}" Tag="6" Click="DockTab_Click"/>
 						<Button x:Name="T9" Content="&#xE8EF;" ToolTip="Units and currency converter" Style="{StaticResource DockBtn}" Tag="9" Click="DockTab_Click"/>
 						<Button x:Name="T10" Content="&#xE121;" ToolTip="Local time and world clocks" Style="{StaticResource DockBtn}" Tag="10" Click="DockTab_Click"/>
+						<Button x:Name="T11" ToolTip="Translate: English, Tamil and more languages" Style="{StaticResource DockBtn}" Tag="11" Click="DockTab_Click">
+							<Viewbox Width="18" Height="18">
+								<Canvas Width="24" Height="24">
+									<Path Data="M3.5,2.5 H11 A2,2 0 0 1 13,4.5 V9.5 A2,2 0 0 1 11,11.5 H6.2 L3.2,14 V11.5 H3.5 A2,2 0 0 1 1.5,9.5 V4.5 A2,2 0 0 1 3.5,2.5 Z"
+										  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1.7" StrokeLineJoin="Round" Fill="Transparent"/>
+									<TextBlock Canvas.Left="3.9" Canvas.Top="3.6" Text="A" FontFamily="Segoe UI" FontWeight="Bold" FontSize="6.2"
+											   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"/>
+									<Path Data="M13.5,12.5 H20.5 A2,2 0 0 1 22.5,14.5 V18.5 A2,2 0 0 1 20.5,20.5 H20.2 V23 L17.2,20.5 H13.5 A2,2 0 0 1 11.5,18.5 V14.5 A2,2 0 0 1 13.5,12.5 Z"
+										  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" StrokeThickness="1.7" StrokeLineJoin="Round" Fill="Transparent"/>
+									<TextBlock Canvas.Left="13.5" Canvas.Top="13.6" Text="அ" FontFamily="Nirmala UI, Segoe UI" FontSize="6"
+											   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"/>
+								</Canvas>
+							</Viewbox>
+						</Button>
 					</StackPanel>
 				</Border>
 			</Grid>

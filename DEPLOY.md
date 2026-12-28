@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-startup.ps1
 
 Creates the Task Scheduler task **MyNotch AutoStart** ("At log on", current user) that runs
 `%LOCALAPPDATA%\MyNotch\app\start-mynotch.ps1` hidden (copied from `scripts\` so the logon
-task never depends on the repository). The wrapper waits 10 minutes (`Start-Sleep -Seconds 600`)
+task never depends on the repository). The wrapper waits 20 seconds (`Start-Sleep -Seconds 20`)
 before starting MyNotch; if an instance is already running it launches the installed exe with
 `--show`, which signals the running instance to restore its window (tray, hidden, minimized or
 off-screen) and exits. It also creates a Start Menu shortcut.
