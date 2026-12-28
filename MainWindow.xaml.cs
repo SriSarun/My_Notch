@@ -29,6 +29,12 @@ public partial class MainWindow : Window
     ulong _pi, _pk, _pu;
     string? _bannerIcon, _bannerTitle, _bannerSub;
     DateTime _bannerUntil;
+    bool _greetingActive;
+    DispatcherTimer? _greetTimer;
+    Storyboard? _greetStoryboard;
+    readonly CubicEase _greetEase = new() { EasingMode = EasingMode.EaseOut };
+    const double GreetingHoldSeconds = 4.0;
+    const double GreetingFadeSeconds = 0.35;
 
     static readonly string[] Themes =
     {
@@ -95,6 +101,7 @@ public partial class MainWindow : Window
     {
         _fast?.Stop();
         _slow?.Stop();
+        StopStartupGreeting();
         _briTimer?.Stop();
         StopBluetoothWatcher();
         if (_brightnessWorker is { } worker)
@@ -215,6 +222,7 @@ public partial class MainWindow : Window
         UpdateNotchGeometry();
         RefreshCollapsed();
         InitializeTray();
+        StartStartupGreeting();
         UpdateLayoutToggleUi();
         ApplyWindowChromeOnce();
         StartupBtn.Content = IsStartup() ? "Startup: On" : "Startup: Off";
@@ -332,7 +340,7 @@ public partial class MainWindow : Window
         if (_tick % 2 == 0) ScanDownloads();
         if (_open && (_cur == 0 || _cur == 8)) PollVolume();
         if (_cur == 10) UpdateWorldClockPage();
-        if (_open && _cur == 5 && _tick % 2 == 0) await PingOnce();
+
         if (_bannerTitle != null && DateTime.Now > _bannerUntil) { _bannerIcon = _bannerTitle = _bannerSub = null; }
         RefreshCollapsed();
         if (_tick % 300 == 0 && !string.IsNullOrWhiteSpace(_st.City)) await LoadWeather();
@@ -551,6 +559,7 @@ public partial class MainWindow : Window
         Pane.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 1 : 0, dur));
         Eyes.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 0 : 1, dur));
         StatusBar.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 0 : 1, dur));
+        if (open) HideGreeting();
         Pane.IsHitTestVisible = open;
         // Keep collapsed-only chrome out of the expanded card (no toast/status/eye overlay flicker).
         if (open)
@@ -589,7 +598,7 @@ public partial class MainWindow : Window
             icon = "♪"; title = SongText.Text; sub = ArtistText.Text;
         }
 
-        string key = $"{icon}|{title}|{sub}";
+        string key = $"{icon}|{title}|{sub}|{GreetingText.Text}";
         if (key != _statusKey)
         {
             _statusKey = key;
@@ -603,13 +612,19 @@ public partial class MainWindow : Window
         if (IsDesktopMode)
         {
             // No collapsed chrome inside the desktop window.
+            HideGreeting();
             SetVisible(Eyes, false);
             SetVisible(StatusBar, false);
             SetVisible(MinimalIndicator, false);
             return;
         }
         bool hasToast = !string.IsNullOrEmpty(title) && !_open;
-        SetVisible(Eyes, !hasToast && _st.EyesEnabled && _st.VisibilityMode != "Minimal");
+        if (hasToast) HideGreeting();
+        bool showEyes = !hasToast && _st.EyesEnabled && _st.VisibilityMode != "Minimal";
+        // While the startup greeting is visible it carries its own eyes, so the idle eyes stay hidden
+        // (avoids duplicated eyes when the user turns the idle eyes off).
+        SetVisible(Eyes, showEyes && !_greetingActive);
+        SetVisible(Greeting, _greetingActive && !_open);
         SetVisible(StatusBar, hasToast);
         SetVisible(MinimalIndicator, !hasToast && _st.VisibilityMode == "Minimal");
 
@@ -619,6 +634,145 @@ public partial class MainWindow : Window
             var dur = AnimationDuration;
             Notch.BeginAnimation(WidthProperty, new DoubleAnimation(_lastW, dur) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         }
+    }
+
+    // ---------- Startup greeting ----------
+
+    static string GreetingFor(DateTime now) => now.Hour switch
+    {
+        >= 5 and < 12 => "Good morning",
+        >= 12 and < 17 => "Good afternoon",
+        >= 17 and < 21 => "Good evening",
+        _ => "Good night"
+    };
+
+    // Brief welcome next to the eyes in the collapsed pill after launch. Skips silently when the
+    // notch is not in its idle eyes state (toast/timer already showing, desktop mode, hidden, etc.).
+    void StartStartupGreeting()
+    {
+        if (IsDesktopMode || _open || _st.VisibilityMode is "Hidden" or "Minimal") return;
+        if (_bannerTitle != null && DateTime.Now < _bannerUntil || _timerRunning) return;
+        if (!string.IsNullOrEmpty(_dl)) return;
+        if (_st.MusicInNotch && _playing) return;
+
+        StopStartupGreeting();
+        _greetingActive = true;
+        string message = GreetingFor(DateTime.Now);
+        GreetingText.Text = message;
+        StyleGreetingEyes();
+        Greeting.Visibility = Visibility.Visible;
+        SetVisible(Eyes, false);
+        _statusKey = "";
+        RefreshCollapsed();
+
+        Greeting.Opacity = 0;
+        if (!_st.EnableAnimations || _saver)
+        {
+            Greeting.Opacity = 1;
+            _greetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(GreetingHoldSeconds) };
+            _greetTimer.Tick += (_, _) => EndStartupGreeting();
+            _greetTimer.Start();
+            return;
+        }
+
+        // Animate only Opacity on the static greeting panel (no layout/hit-test changes each frame).
+        var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.35))
+        {
+            EasingFunction = _greetEase,
+            FillBehavior = FillBehavior.HoldEnd
+        };
+        var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(GreetingFadeSeconds))
+        {
+            BeginTime = TimeSpan.FromSeconds(GreetingHoldSeconds),
+            EasingFunction = _greetEase,
+            FillBehavior = FillBehavior.HoldEnd
+        };
+        Storyboard.SetTarget(fadeIn, Greeting);
+        Storyboard.SetTargetProperty(fadeIn, new PropertyPath(OpacityProperty));
+        Storyboard.SetTarget(fadeOut, Greeting);
+        Storyboard.SetTargetProperty(fadeOut, new PropertyPath(OpacityProperty));
+        _greetStoryboard = new Storyboard();
+        _greetStoryboard.Children.Add(fadeIn);
+        _greetStoryboard.Children.Add(fadeOut);
+        _greetStoryboard.Completed += (_, _) => ResetGreetingOpacity();
+        _greetStoryboard.Begin();
+
+        _greetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(GreetingHoldSeconds) };
+        _greetTimer.Tick += (_, _) => EndStartupGreeting();
+        _greetTimer.Start();
+    }
+
+    void StyleGreetingEyes()
+    {
+        var eyeBrush = Br(EyeColors[_st.EyeStyle % EyeColors.Length]);
+        GreetingLeftEye.Fill = eyeBrush;
+        GreetingRightEye.Fill = eyeBrush;
+        double size = 28;
+        double ear = Math.Min(6, size * 0.2), radius = Math.Min(10, size * 0.34), h = size - radius;
+        const double k = 0.55228475;
+        double topCx = ear * 0.65, sideCy = ear * 0.35;
+        var fig = new PathFigure { StartPoint = new Point(0, 0), IsClosed = true, IsFilled = true };
+        fig.Segments.Add(new BezierSegment(new Point(topCx, 0), new Point(ear, sideCy), new Point(ear, ear), true));
+        fig.Segments.Add(new LineSegment(new Point(ear, h), true));
+        fig.Segments.Add(new BezierSegment(new Point(ear, h + radius * k), new Point(ear + radius * (1 - k), size), new Point(ear + radius, size), true));
+        fig.Segments.Add(new LineSegment(new Point(size - ear - radius, size), true));
+        fig.Segments.Add(new BezierSegment(new Point(size - ear - radius * (1 - k), size), new Point(size - ear, h + radius * k), new Point(size - ear, h), true));
+        fig.Segments.Add(new LineSegment(new Point(size - ear, ear), true));
+        fig.Segments.Add(new BezierSegment(new Point(size - ear, sideCy), new Point(size - topCx, 0), new Point(size, 0), true));
+        var geo = new PathGeometry();
+        geo.Figures.Add(fig);
+        geo.Freeze();
+        GreetingShape.Data = geo;
+    }
+
+    void EndStartupGreeting()
+    {
+        // When the hold timer fires, leave the fade-out storyboard running so the pill
+        // collapses smoothly; only detach it afterwards.
+        if (!_greetingActive) return;
+        _greetingActive = false;
+        _greetTimer?.Stop();
+        _greetTimer = null;
+        Greeting.Visibility = Visibility.Collapsed;
+        _statusKey = "";
+        RefreshCollapsed();
+        if (_greetStoryboard != null)
+        {
+            // The storyboard finishes the fade-out on its own; its Completion handler removes
+            // the animated Opacity so the panel collapses cleanly.
+            _greetStoryboard = null;
+            return;
+        }
+        ResetGreetingOpacity();
+    }
+
+    // Removes the storyboard's animated Opacity so the collapsed panel returns to rest.
+    void ResetGreetingOpacity()
+    {
+        Greeting.BeginAnimation(OpacityProperty, null);
+        Greeting.Opacity = 0;
+    }
+
+    // Immediately drops the greeting (e.g. when the notch expands or a toast takes over).
+    void HideGreeting()
+    {
+        if (_greetTimer != null)
+        {
+            _greetTimer.Stop();
+            _greetTimer = null;
+        }
+        // Stop the storyboard's clock (rather than BeginAnimation(fadeIn)) so a fade-out that is
+        // still running right after EndStartupGreeting is not cut short; its Completion handler
+        // detaches the animated Opacity afterwards.
+        _greetStoryboard?.Stop();
+        _greetStoryboard = null;
+        Greeting.Opacity = 0;
+        SetVisible(Greeting, false);
+    }
+
+    void StopStartupGreeting()
+    {
+        HideGreeting();
     }
 
     void ShowBanner(string text, int seconds = 4) => ShowToast("", text, "", seconds);

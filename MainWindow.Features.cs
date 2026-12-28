@@ -2928,7 +2928,7 @@ record PinnedClipSnapshot(
     }
 
     // =====================================================
-    // Screenshot and OCR
+    // Tools: Teleprompter
     // =====================================================
     async Task<(int x, int y, int w, int h)?> PickRegion()
     {
@@ -2942,28 +2942,6 @@ record PinnedClipSnapshot(
         if (cw.Result == null) return null;
         await Task.Delay(250);
         return cw.Result;
-    }
-
-    async void Shot_Click(object sender, RoutedEventArgs e)
-    {
-        var r = await PickRegion();
-        if (r == null) return;
-        var (x, y, w, h) = r.Value;
-        var bmp = Capture(x, y, w, h);
-        try { Clipboard.SetImage(bmp); MarkClipboardHandled(); }
-        catch (Exception ex) { Settings.LogClipboardError("write image", ex); }
-        try
-        {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "MyNotch");
-            Directory.CreateDirectory(dir);
-            var file = Path.Combine(dir, $"shot-{DateTime.Now:yyyyMMdd-HHmmss}.png");
-            var enc = new PngBitmapEncoder();
-            enc.Frames.Add(BitmapFrame.Create(bmp));
-            using var fs = File.Create(file);
-            enc.Save(fs);
-            ShowBanner("Screenshot saved", 4);
-        }
-        catch { ShowBanner("Screenshot copied", 3); }
     }
 
     async void Ocr_Click(object sender, RoutedEventArgs e)
@@ -3005,56 +2983,6 @@ record PinnedClipSnapshot(
     }
 
     void Tele_Click(object sender, RoutedEventArgs e) => new TeleprompterWindow(TeleBox.Text).Show();
-
-    // =====================================================
-    // Speed test and latency
-    // =====================================================
-    readonly Queue<long> _pings = new();
-
-    async void Speed_Click(object sender, RoutedEventArgs e)
-    {
-        SpeedText.Text = "Testing...";
-        try
-        {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            var sw = Stopwatch.StartNew();
-            using var resp = await client.GetAsync("https://speed.cloudflare.com/__down?bytes=20000000", HttpCompletionOption.ResponseHeadersRead);
-            using var st = await resp.Content.ReadAsStreamAsync();
-            var buf = new byte[81920];
-            long total = 0; int n;
-            while ((n = await st.ReadAsync(buf)) > 0) total += n;
-            sw.Stop();
-            double mbps = total * 8 / 1e6 / sw.Elapsed.TotalSeconds;
-            SpeedText.Text = $"Download {mbps:F1} Mbps  ({total / 1e6:F0} MB in {sw.Elapsed.TotalSeconds:F1} s)";
-        }
-        catch (Exception ex) { SpeedText.Text = "Failed: " + ex.Message; }
-    }
-
-    async Task PingOnce()
-    {
-        try
-        {
-            using var p = new System.Net.NetworkInformation.Ping();
-            var r = await p.SendPingAsync("1.1.1.1", 1000);
-            long ms = r.Status == System.Net.NetworkInformation.IPStatus.Success ? r.RoundtripTime : -1;
-            _pings.Enqueue(ms);
-            while (_pings.Count > 24) _pings.Dequeue();
-            LatencyText.Text = ms < 0 ? "Latency: timeout" : $"Latency: {ms} ms";
-            LatencyPanel.Children.Clear();
-            foreach (var v in _pings)
-            {
-                LatencyPanel.Children.Add(new Rectangle
-                {
-                    Width = 6,
-                    Margin = new Thickness(0, 0, 2, 0),
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    Height = v < 0 ? 50 : Math.Clamp(v / 3.0, 3, 50),
-                    Fill = v < 0 ? Brushes.IndianRed : (Brush)Resources["Accent"]
-                });
-            }
-        }
-        catch { }
-    }
 
     // =====================================================
     // Converter (units and currency)
@@ -3163,7 +3091,7 @@ record PinnedClipSnapshot(
     string? _ratesError;
     bool _ratesAreLive;
     bool _currencyChoicesRefreshPending;
-    int _convRequestId;
+
     readonly List<UnitConversionRecent> _unitRecents = new();
     readonly List<UnitConversionRecent> _unitSearchHistory = new();
     sealed record WorldClockChoice(string Label, string TimeZoneId, string SearchText, string ToolTipText, string CityName = "")
@@ -4006,31 +3934,6 @@ record PinnedClipSnapshot(
 
     static double ToC(double v, string u) => u == "c" ? v : u == "f" ? (v - 32) * 5 / 9 : v - 273.15;
     static double FromC(double x, string u) => u == "c" ? x : u == "f" ? x * 9 / 5 + 32 : x + 273.15;
-
-    async void Conv_Changed(object sender, TextChangedEventArgs e)
-    {
-        if (!IsLoaded) return;
-        int requestId = ++_convRequestId;
-        var m = Regex.Match(ConvInput.Text.Trim(), @"^([\d.,\-]+)\s*([a-zA-Z]+)\s*(?:to|in|->)\s*([a-zA-Z]+)$", RegexOptions.IgnoreCase);
-        if (!m.Success) { ConvResult.Text = "5 km to mi,  100 usd to inr,  30 c to f"; return; }
-        if (!double.TryParse(m.Groups[1].Value.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
-        string a = m.Groups[2].Value.ToLowerInvariant(), b = m.Groups[3].Value.ToLowerInvariant();
-        string? res = null;
-        var temps = new[] { "c", "f", "k" };
-        if (temps.Contains(a) && temps.Contains(b)) res = $"{FromC(ToC(v, a), b):0.##} {b.ToUpperInvariant()}";
-        else if (Units.TryGetValue(a, out var ua) && Units.TryGetValue(b, out var ub) && ua.cat == ub.cat) res = $"{v * ua.f / ub.f:0.####} {b}";
-        else if (a.Length == 3 && b.Length == 3)
-        {
-            ConvResult.Text = "Loading rates...";
-            if (_rates == null) await LoadRates();
-            if (requestId != _convRequestId) return;
-            if (TryConvertCurrency(v, a, b, out double converted))
-                res = $"{converted:0.##} {b.ToUpperInvariant()}";
-            else if (_ratesError != null)
-                res = "Live currency rates unavailable";
-        }
-        ConvResult.Text = res ?? "Unknown units";
-    }
 
     // =====================================================
     // Weather (Open-Meteo, 7-day, atomic cache + offline fallback)

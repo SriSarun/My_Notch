@@ -580,6 +580,26 @@
 				</Grid>
 			</StackPanel>
 
+			<!-- Closed: time-based startup greeting (shown next to the eyes, then fades out) -->
+			<StackPanel x:Name="Greeting" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
+						Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Margin="0,0,14,0">
+				<Grid Width="28" Height="28" Margin="0,0,7,0" VerticalAlignment="Center">
+					<Path x:Name="GreetingShape" Fill="#0D0E11"/>
+					<StackPanel x:Name="GreetingEyes" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+						<Grid x:Name="GreetingLeftEyeContainer" Width="5" Height="8" Margin="0,0,4,0">
+							<Ellipse x:Name="GreetingLeftEye" Fill="White"/>
+							<Ellipse Width="2.4" Height="3.4" Fill="Black" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+						</Grid>
+						<Grid x:Name="GreetingRightEyeContainer" Width="5" Height="8">
+							<Ellipse x:Name="GreetingRightEye" Fill="White"/>
+							<Ellipse Width="2.4" Height="3.4" Fill="Black" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+						</Grid>
+					</StackPanel>
+				</Grid>
+				<TextBlock x:Name="GreetingText" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="13"
+						   FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+			</StackPanel>
+
 			<!-- Closed: banner / timer / download text -->
 			<StackPanel x:Name="StatusBar" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
 						Effect="{StaticResource ToastTextShadow}">
@@ -1284,36 +1304,25 @@
 
 					<!-- TOOLS -->
 					<Grid x:Name="TabTools" Visibility="Collapsed">
-						<Grid.ColumnDefinitions>
-							<ColumnDefinition Width="1*"/>
-							<ColumnDefinition Width="1*"/>
-							<ColumnDefinition Width="1.1*"/>
-						</Grid.ColumnDefinitions>
-						<Border Grid.Column="0" Style="{StaticResource Card}">
-							<StackPanel>
-								<WrapPanel>
-									<Button Style="{StaticResource Pill}" Content="Screenshot" Click="Shot_Click"/>
-									<Button Style="{StaticResource Pill}" Content="Copy text (OCR)" Click="Ocr_Click"/>
-								</WrapPanel>
-								<TextBlock Text="Teleprompter script" Foreground="#A3A5B1" Margin="0,8,0,4"/>
-								<TextBox x:Name="TeleBox" AcceptsReturn="True" TextWrapping="Wrap" Height="80" VerticalScrollBarVisibility="Auto"/>
-								<Button Style="{StaticResource Pill}" Content="Open teleprompter" Click="Tele_Click" Margin="0,6,0,0"/>
-							</StackPanel>
-						</Border>
-						<Border Grid.Column="1" Style="{StaticResource Card}">
-							<StackPanel>
-								<Button Style="{StaticResource Pill}" Content="Run speed test" Click="Speed_Click" HorizontalAlignment="Left"/>
-								<TextBlock x:Name="SpeedText" Text="Not tested yet" TextWrapping="Wrap" Margin="0,4,0,10"/>
-								<TextBlock x:Name="LatencyText" Text="Latency" Foreground="#A3A5B1"/>
-								<StackPanel x:Name="LatencyPanel" Orientation="Horizontal" Height="50" VerticalAlignment="Bottom" Margin="0,4,0,0"/>
-							</StackPanel>
-						</Border>
-						<Border Grid.Column="2" Style="{StaticResource Card}">
-							<StackPanel>
-								<TextBlock Text="Converter" Foreground="#A3A5B1" Margin="0,0,0,6"/>
-								<TextBox x:Name="ConvInput" TextChanged="Conv_Changed" ToolTip="Example: 5 km to mi"/>
-								<TextBlock x:Name="ConvResult" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" Text="5 km to mi,  100 usd to inr,  30 c to f"/>
-							</StackPanel>
+						<Border Style="{StaticResource Card}" Padding="16" Margin="4">
+							<Grid>
+								<Grid.RowDefinitions>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="*"/>
+									<RowDefinition Height="Auto"/>
+								</Grid.RowDefinitions>
+								<StackPanel Grid.Row="0" Margin="0,0,0,10">
+									<TextBlock Text="Teleprompter" Foreground="#FFFFFF" FontSize="16" FontWeight="SemiBold"/>
+									<TextBlock Text="Write or paste your script below. It opens in a floating matte-dark reader with Pause, Slower, Faster, Top and Close controls."
+											   Foreground="#A3A5B1" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"/>
+								</StackPanel>
+								<TextBox x:Name="TeleBox" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap"
+										 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+										 VerticalContentAlignment="Top" Padding="10,8" FontSize="14"
+										 ToolTip="Teleprompter script"/>
+								<Button Grid.Row="2" Style="{StaticResource Pill}" Content="Open teleprompter" Click="Tele_Click"
+										HorizontalAlignment="Left" Padding="16,7" Margin="0,10,0,0"/>
+							</Grid>
 						</Border>
 					</Grid>
 
