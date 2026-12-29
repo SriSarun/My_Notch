@@ -51,9 +51,24 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
 $versionPath = Join-Path $InstallDir 'version.json'
 $exePath     = Join-Path $InstallDir 'MyNotch.exe'
 $assetName   = 'MyNotch-win-x64.zip'
+$logDir      = Join-Path $env:LOCALAPPDATA 'MyNotch\logs'
+$logPath     = Join-Path $logDir 'startup.log'
+$taskName    = 'MyNotch AutoStart'
 
 if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
     throw "Invalid -Repo '$Repo'. Expected 'owner/repo'."
+}
+
+function Write-UpdateLog {
+    param([string]$Message)
+    $line = '{0}  [update] {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff'), $Message
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+        }
+        Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
+    } catch { }
+    Write-Host $Message
 }
 
 function Stop-MyNotchGracefully {
@@ -84,6 +99,117 @@ function Stop-MyNotchGracefully {
         try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch { }
     }
     Start-Sleep -Milliseconds 500
+}
+
+function Sync-StartupRegistration {
+    param([string]$RepoDir)
+    try {
+        $regScript = Join-Path $InstallDir 'register-startup.ps1'
+        if (-not (Test-Path -LiteralPath $regScript)) {
+            $regScript = Join-Path $RepoDir 'scripts\register-startup.ps1'
+        }
+        if (-not (Test-Path -LiteralPath $regScript)) {
+            Write-Warning 'register-startup.ps1 not found; skipping startup verification.'
+            return
+        }
+
+        $needsRegister = $false
+        $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($null -eq $task) {
+            Write-UpdateLog "Task Scheduler task '$taskName' is not registered; registering it."
+            $needsRegister = $true
+        } else {
+            $actions = @($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' | '
+            if ($actions -notlike "*$InstallDir*" -or $actions -notlike '*start-mynotch.ps1*') {
+                Write-UpdateLog "Task '$taskName' does not point at '$InstallDir\start-mynotch.ps1' ($actions); re-registering."
+                $needsRegister = $true
+            } else {
+                Write-UpdateLog "Task '$taskName' verified: points at '$InstallDir\start-mynotch.ps1'."
+            }
+        }
+
+        $shell = New-Object -ComObject WScript.Shell
+        $startMenuShortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'MyNotch.lnk'
+        if (-not (Test-Path -LiteralPath $startMenuShortcut)) {
+            $needsRegister = $true
+        } else {
+            $sc = $shell.CreateShortcut($startMenuShortcut)
+            if ($sc.TargetPath -ne $exePath) {
+                Write-UpdateLog "Start Menu shortcut points at '$($sc.TargetPath)' instead of '$exePath'; re-registering."
+                $needsRegister = $true
+            }
+        }
+
+        $startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'MyNotch.lnk'
+        if (Test-Path -LiteralPath $startupShortcut) {
+            $sc = $shell.CreateShortcut($startupShortcut)
+            if ($sc.Arguments -notlike "*$InstallDir*" -or $sc.TargetPath -like '*MyNotch.exe') {
+                Write-UpdateLog "Startup shortcut points elsewhere ('$($sc.TargetPath) $($sc.Arguments)'); re-registering."
+                $needsRegister = $true
+            }
+        }
+
+        if ($needsRegister) {
+            $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $regArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $regScript)
+            if (Test-Path -LiteralPath $startupShortcut) { $regArgs += '-IncludeStartupShortcut' }
+            & $ps @regArgs
+            if ($LASTEXITCODE -ne 0) { Write-Warning "register-startup.ps1 exited with code $LASTEXITCODE." }
+        }
+
+        # Flag duplicate MyNotch.exe copies / shortcuts that could launch an old binary at reboot.
+        $exeName = 'MyNotch.exe'
+        $searchRoots = @(
+            [Environment]::GetFolderPath('Desktop'),
+            [Environment]::GetFolderPath('Programs'),
+            [Environment]::GetFolderPath('Startup'),
+            [Environment]::GetFolderPath('CommonPrograms'),
+            (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+            (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'),
+            (Join-Path $env:USERPROFILE 'Downloads')
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+
+        $duplicates = @()
+        foreach ($root in $searchRoots) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue)) {
+                if ($f.PSIsContainer) { continue }
+                if ($f.Name -eq $exeName -and $f.FullName -ne $exePath) {
+                    $duplicates += $f.FullName
+                } elseif ($f.Extension -eq '.lnk' -and $f.BaseName -like 'MyNotch*') {
+                    try {
+                        $lnk = $shell.CreateShortcut($f.FullName)
+                        if ($lnk.TargetPath -eq $exeName -or ($lnk.TargetPath -like '*\MyNotch.exe' -and $lnk.TargetPath -ne $exePath)) {
+                            $duplicates += $f.FullName
+                        }
+                    } catch { }
+                }
+            }
+        }
+
+        if ($duplicates.Count -gt 0) {
+            foreach ($dup in $duplicates) {
+                Write-UpdateLog "DUPLICATE flagged: '$dup' (not the installed '$exePath')"
+                if ($dup -like '*.lnk') {
+                    try {
+                        Remove-Item -LiteralPath $dup -Force -ErrorAction Stop
+                        Write-UpdateLog "Removed duplicate shortcut: '$dup'"
+                    } catch {
+                        Write-UpdateLog "Could not remove duplicate shortcut '$dup': $($_.Exception.Message)"
+                    }
+                }
+            }
+        } else {
+            Write-UpdateLog 'No duplicate MyNotch.exe shortcuts/copies found in Desktop/Start Menu/Startup/Downloads.'
+        }
+
+        $verifyTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($null -ne $verifyTask) {
+            $verifyAction = @($verifyTask.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' | '
+            Write-UpdateLog "Task verification: $verifyAction"
+        }
+    } catch {
+        Write-Warning "Startup verification failed: $($_.Exception.Message)"
+    }
 }
 
 function Get-Json($uri) {
@@ -118,7 +244,7 @@ if ($null -eq $zipAsset) { throw "Release '$ReleaseTag' has no asset named '$ass
 $remoteVersion = $remoteTag
 $remoteSha = $null
 if ($versionAsset) {
-    $remoteVersion = [string](Get-Json $versionAsset.browser_download_url).version
+    $remoteVersion = [string](Invoke-RestMethod -Uri $versionAsset.browser_download_url -Headers @{ 'User-Agent' = 'MyNotch-Updater' } -TimeoutSec 30).version
 }
 if ($shaAsset) {
     $shaText = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec 30).Content
@@ -176,24 +302,50 @@ try {
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     }
 
+    # Keep the startup wrapper/registration scripts (and version.json until rewritten below) so the
+    # scheduled task never ends up pointing at a missing script. Everything else is replaced.
+    $keepNames = @('version.json', 'start-mynotch.ps1', 'register-startup.ps1', 'unregister-startup.ps1')
+    $preserved = @{}
+    foreach ($name in $keepNames) {
+        $p = Join-Path $InstallDir $name
+        if ($name -ne 'version.json' -and (Test-Path -LiteralPath $p)) {
+            $preserved[$name] = Join-Path $tempDir $name
+            Copy-Item -LiteralPath $p -Destination $preserved[$name] -Force
+        }
+    }
+
     # Swap app files only; %APPDATA%\MyNotch is never touched.
-    Write-Host "Installing to '$InstallDir' ..."
+    Write-UpdateLog "Installing to '$InstallDir' ..."
     Get-ChildItem -LiteralPath $InstallDir -Force | ForEach-Object {
         if ($_.Name -eq 'version.json') { return }
         Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
     Copy-Item -Path (Join-Path $extractDir '*') -Destination $InstallDir -Recurse -Force
+    # Restore the wrapper scripts if the archive did not ship them.
+    foreach ($name in $preserved.Keys) {
+        $dest = Join-Path $InstallDir $name
+        if (-not (Test-Path -LiteralPath $dest)) {
+            Copy-Item -LiteralPath $preserved[$name] -Destination $dest -Force
+        }
+    }
 
+    $exeSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exePath).Hash.ToLowerInvariant()
     $versionDoc = [ordered]@{
-        version  = $remoteVersion
-        tag      = $remoteTag
-        repo     = $Repo
-        asset    = $assetName
-        sha256   = $actualSha
+        version    = $remoteVersion
+        tag        = $remoteTag
+        repo       = $Repo
+        asset      = $assetName
+        sha256     = $actualSha
+        builtUtc   = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         updatedUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        exePath    = $exePath
+        exeSha256  = $exeSha
     }
     $versionDoc | ConvertTo-Json | Set-Content -LiteralPath $versionPath -Encoding UTF8
-    Write-Host "Updated to $remoteVersion."
+    Write-UpdateLog "Build stamp: version=$remoteVersion updatedUtc=$($versionDoc.updatedUtc) exeSha256=$exeSha"
+    Write-UpdateLog "Updated to $remoteVersion."
+
+    Sync-StartupRegistration -RepoDir (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
     if ($NoStart) {
         Write-Host 'Skipping relaunch (-NoStart).'

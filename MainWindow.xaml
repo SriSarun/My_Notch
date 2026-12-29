@@ -582,18 +582,10 @@
 
 			<!-- Closed: time-based startup greeting (shown with the eyes, then fades out) -->
 			<StackPanel x:Name="Greeting" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
-						Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Margin="0,0,10,0">
-				<!-- Notch mark: crisp white S-curve pill with dark eyes on the matte dark notch -->
-				<Grid Width="36" Height="26" Margin="0,0,10,0" VerticalAlignment="Center">
-					<Path x:Name="GreetingShape" Fill="#0D0E11" Stroke="#FFFFFF" StrokeThickness="1.6"
-						  Stretch="Fill" RenderOptions.EdgeMode="Unspecified" SnapsToDevicePixels="True" UseLayoutRounding="True"/>
-					<StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-						<Ellipse x:Name="GreetingLeftEye" Width="6" Height="9.5" Fill="#FFFFFF" Margin="0,0,5.5,0"/>
-						<Ellipse x:Name="GreetingRightEye" Width="6" Height="9.5" Fill="#FFFFFF"/>
-					</StackPanel>
-				</Grid>
-				<TextBlock x:Name="GreetingText" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="21"
-						   FontWeight="Bold" VerticalAlignment="Center"
+						Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" Margin="0">
+				<TextBlock x:Name="GreetingText" Text="" Foreground="#FFFFFF" FontFamily="Segoe UI" FontSize="25"
+						   FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Center"
+						   TextAlignment="Center"
 						   TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"/>
 			</StackPanel>
 

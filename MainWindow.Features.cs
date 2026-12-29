@@ -2092,44 +2092,64 @@ record PinnedClipSnapshot(
         if (_remindersLoaded) return;
         _remindersLoaded = true;
         EventList.ItemsSource = _reminderRows;
+        SyncReminderFilesOnStartup();
+        RefreshEvents();
+        UpdateReminderButtonStates();
+    }
 
-        List<EventItem>? stored = null;
-        if (File.Exists(RemindersFilePath))
+    // Startup only: reads reminders.json and settings.json from disk, merges them so nothing saved
+    // by the previous session is lost (or reverted to an older in-memory copy), and writes both
+    // files back atomically when they disagree or are missing.
+    void SyncReminderFilesOnStartup()
+    {
+        List<EventItem>? stored = ReadRemindersFile(out bool fileExists);
+        int storedCount = stored?.Count ?? 0;
+        if (fileExists && stored != null)
         {
-            try
+            // reminders.json is the authoritative list once it exists: take it as-is so edits
+            // made outside the app (or by a newer build) are never reverted by a stale settings.json.
+            var merged = new List<EventItem>();
+            HashSet<(string, DateTime, bool)> seen = new();
+            foreach (EventItem item in stored)
             {
-                stored = System.Text.Json.JsonSerializer.Deserialize<List<EventItem>>(File.ReadAllText(RemindersFilePath));
+                if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                if (!seen.Add((item.Text, item.When, item.Done))) continue;
+                merged.Add(item);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+            foreach (EventItem item in _st.Events)
             {
-                Trace.TraceError($"Reminders load failed: {ex}");
+                if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                if (!seen.Add((item.Text, item.When, item.Done))) continue;
+                merged.Add(item);
             }
+            _st.Events = merged;
         }
 
-        var merged = new List<EventItem>();
-        void AddUnique(EventItem item)
+        bool dirty = stored != null && storedCount != _st.Events.Count;
+        bool changedByMerge = fileExists && stored != null && _st.Events.Count > storedCount;
+        if (fileExists || _st.Events.Count > 0)
         {
-            if (string.IsNullOrWhiteSpace(item.Text)) return;
-            if (merged.Any(x => x.Done == item.Done && x.When == item.When
-                    && string.Equals(x.Text, item.Text, StringComparison.OrdinalIgnoreCase))) return;
-            merged.Add(item);
-        }
-
-        if (stored != null) foreach (EventItem item in stored) AddUnique(item);
-        foreach (EventItem item in _st.Events) AddUnique(item);
-
-        _st.Events = merged;
-        bool dirty = stored != null && stored.Count != merged.Count;
-        if (File.Exists(RemindersFilePath) || merged.Count > 0)
-        {
-            if (dirty || stored == null) SaveRemindersAtomic();
+            if (dirty || changedByMerge || !fileExists) SaveRemindersAtomic();
         }
         else
         {
             SaveRemindersAtomic();
         }
-        RefreshEvents();
-        UpdateReminderButtonStates();
+    }
+
+    List<EventItem>? ReadRemindersFile(out bool fileExists)
+    {
+        fileExists = File.Exists(RemindersFilePath);
+        if (!fileExists) return null;
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<EventItem>>(File.ReadAllText(RemindersFilePath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            Trace.TraceError($"Reminders load failed: {ex}");
+            return null;
+        }
     }
 
     // Writes reminders.json atomically (temp file + replace) and mirrors the list into
@@ -2146,8 +2166,27 @@ record PinnedClipSnapshot(
             var snapshot = _st.Events.Select(item => item.ToLocalStorage()).ToList();
             temporaryPath = Path.Combine(directory, $"reminders.{Guid.NewGuid():N}.tmp");
             File.WriteAllText(temporaryPath, System.Text.Json.JsonSerializer.Serialize(snapshot, RemindersJsonOptions));
-            if (File.Exists(RemindersFilePath)) File.Replace(temporaryPath, RemindersFilePath, null);
-            else File.Move(temporaryPath, RemindersFilePath);
+            try
+            {
+                if (File.Exists(RemindersFilePath)) File.Replace(temporaryPath, RemindersFilePath, null);
+                else File.Move(temporaryPath, RemindersFilePath);
+            }
+            catch (IOException)
+            {
+                // Brief retry when a reader (antivirus, indexer) holds reminders.json open.
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    Thread.Sleep(60 + attempt * 40);
+                    try
+                    {
+                        if (File.Exists(RemindersFilePath)) File.Replace(temporaryPath, RemindersFilePath, null);
+                        else File.Move(temporaryPath, RemindersFilePath);
+                        break;
+                    }
+                    catch (IOException) when (attempt < 4) { }
+                    catch (UnauthorizedAccessException) when (attempt < 4) { }
+                }
+            }
             temporaryPath = null;
             saved = true;
         }
@@ -2167,12 +2206,40 @@ record PinnedClipSnapshot(
                 }
             }
         }
-        _st.Save();
+        // Mirror the list into settings.json too, so settings.json never keeps an older copy
+        // that would otherwise be merged back on the next start.
+        if (saved) _st.Save();
         return saved;
     }
 
-    void RefreshEvents()
+    void RefreshEvents(bool reloadFromDisk = false)
     {
+        // Re-read the latest persisted reminders/settings so a refresh after startup, tab switch,
+        // reboot or an external edit never shows stale in-memory values.
+        if (reloadFromDisk && _remindersLoaded)
+        {
+            List<EventItem>? stored = ReadRemindersFile(out _);
+            if (stored != null)
+            {
+                var merged = new List<EventItem>();
+                HashSet<(string, DateTime, bool)> seen = new();
+                foreach (EventItem item in stored)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                    if (!seen.Add((item.Text, item.When, item.Done))) continue;
+                    merged.Add(item);
+                }
+                foreach (EventItem item in _st.Events)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Text)) continue;
+                    if (!seen.Add((item.Text, item.When, item.Done))) continue;
+                    merged.Add(item);
+                }
+                if (merged.Count != _st.Events.Count || !merged.SequenceEqual(_st.Events))
+                    _st.Events = merged;
+            }
+        }
+
         DateTime now = DateTime.Now;
         var upcoming = _st.Events.Where(x => !x.Done && x.EffectiveWhen >= now)
             .OrderBy(x => x.EffectiveWhen).ToList();
@@ -2204,9 +2271,28 @@ record PinnedClipSnapshot(
                 : $"{upcoming.Count} upcoming · {done.Count} done");
         UpdateReminderButtonStates();
 
-        var next = upcoming.FirstOrDefault();
-        NextText.Text = next != null ? $"Next: {next.Text}, {next.EffectiveWhen:ddd HH:mm}"
-            : GetNextHolidayText() ?? "No upcoming events";
+        // Home preview (below the WEATHER card): the first 2 upcoming items only, so the panel
+        // never clips at the bottom. Personal unfinished reminders take priority; otherwise fall
+        // back to the first 2 upcoming holidays.
+        var upcomingPreview = upcoming.Take(UpcomingHomePreviewCount).ToList();
+        var holidayPreview = upcomingPreview.Count < UpcomingHomePreviewCount
+            ? GetNextHolidays(UpcomingHomePreviewCount - upcomingPreview.Count)
+            : new List<HolidayItem>();
+        var lines = new List<string>();
+        foreach (EventItem item in upcomingPreview)
+            lines.Add($"Next: {item.Text}, {item.EffectiveWhen:ddd HH:mm}");
+        foreach (HolidayItem holiday in holidayPreview)
+        {
+            int days = (holiday.Date.Date - DateTime.Today).Days;
+            string countdown = days switch
+            {
+                0 => "Today",
+                1 => "Tomorrow",
+                _ => $"in {days}d"
+            };
+            lines.Add($"{holiday.Name} · {holiday.Date:dd/MM/yyyy} ({countdown})");
+        }
+        NextText.Text = lines.Count == 0 ? "No upcoming events" : string.Join("\n", lines);
     }
 
     // Add is enabled whenever the box has a non-empty title and the minutes field is a positive
@@ -2298,15 +2384,25 @@ record PinnedClipSnapshot(
         SetEventStatus($"Deleted \"{row.Text}\".");
     }
 
-    string? GetNextHolidayText()
+    // Home tab shows only the first 2 upcoming items (personal reminders or holidays), so
+    // items further down the calendar never appear or clip below the WEATHER card.
+    const int UpcomingHomePreviewCount = 2;
+
+    string? GetNextHolidayText() => FormatHolidays(GetNextHolidays(UpcomingHomePreviewCount));
+
+    List<HolidayItem> GetNextHolidays(int count)
     {
-        var holidays = _holidays
+        if (count <= 0) return new List<HolidayItem>();
+        return _holidays
             .Where(x => x.Date.Date >= DateTime.Today)
             .OrderBy(x => x.Date)
-            .Take(2)
+            .Take(count)
             .ToList();
-        if (holidays.Count == 0) return null;
+    }
 
+    string? FormatHolidays(IReadOnlyList<HolidayItem> holidays)
+    {
+        if (holidays.Count == 0) return null;
         return string.Join("\n", holidays.Select(holiday =>
         {
             int days = (holiday.Date.Date - DateTime.Today).Days;
@@ -2790,12 +2886,17 @@ record PinnedClipSnapshot(
     {
         string today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         bool changed = false;
-        if (!string.Equals(_st.HolidayAlertDate, today, StringComparison.Ordinal))
+        // Only initialize the day's persisted alert state on the first run of a new day. On the same
+        // day the slots, count and last-shown time already on disk are kept, so a reboot or a second
+        // start never resets the 3-alerts/day state back to zero.
+        bool newDay = !string.Equals(_st.HolidayAlertDate, today, StringComparison.Ordinal);
+        if (newDay)
         {
             _st.HolidayAlertDate = today;
             _st.HolidayAlertCount = 0;
             _st.HolidayAlertLastShownUtc = null;
             _st.HolidayAlertSlotsMinutes = GenerateHolidayAlertSlots();
+            _st.HolidayAlertSlotDate = today;
             changed = true;
             prepareForSession = true;
         }
@@ -2853,6 +2954,13 @@ record PinnedClipSnapshot(
         if (!(_st.HolidayAlertSlotsMinutes?.SequenceEqual(slots) ?? false))
         {
             _st.HolidayAlertSlotsMinutes = slots;
+            changed = true;
+        }
+        // Remember which date owns the persisted alert slots so a later start on the same day
+        // reuses them instead of re-randomizing (and instead of resetting the alert count).
+        if (!string.Equals(_st.HolidayAlertSlotDate, today, StringComparison.Ordinal))
+        {
+            _st.HolidayAlertSlotDate = today;
             changed = true;
         }
         if (changed) _st.Save();

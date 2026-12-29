@@ -32,6 +32,7 @@ public partial class App : Application
             if (!createdNew)
             {
                 mutex.Dispose();
+                StartupDiagnostics.Log($"Second instance launched (exe=\"{Environment.ProcessPath}\", show={showRequested}); signaling running instance.");
                 // Let the running instance take the foreground when it restores its window.
                 AllowSetForegroundWindow(-1);
                 PostMessage(HwndBroadcast, WmShowMyNotch, IntPtr.Zero, IntPtr.Zero);

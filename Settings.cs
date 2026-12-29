@@ -139,6 +139,10 @@ public class Settings
     public int HolidayAlertCount { get; set; }
     public List<int> HolidayAlertSlotsMinutes { get; set; } = new();
     public DateTime? HolidayAlertLastShownUtc { get; set; }
+    // Date of the run that last initialized HolidayAlertSlotsMinutes. Slots are randomized once
+    // per day (first run of that date) and then left alone, so a reboot or a later start on the
+    // same day keeps the persisted 3-alerts/day schedule instead of regenerating it.
+    public string HolidayAlertSlotDate { get; set; } = "";
 
     public List<LaunchItem> Launch { get; set; } = new();
     public List<EventItem> Events { get; set; } = new();
@@ -158,6 +162,11 @@ public class Settings
                 ?? throw new JsonException("The settings document contains no settings object.");
             settings.HolidayAlertCount = Math.Clamp(settings.HolidayAlertCount, 0, 3);
             settings.HolidayAlertSlotsMinutes ??= new List<int>();
+            settings.HolidayAlertSlotDate ??= "";
+            settings.Events ??= new List<EventItem>();
+            settings.Launch ??= new List<LaunchItem>();
+            settings.Pinned ??= new List<string>();
+            settings.Notes ??= "";
             settings.CurrencyRates ??= new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             settings.UnitRecents ??= new List<UnitConversionRecent>();
             settings.WeatherRecentCities ??= new List<string>();
@@ -186,6 +195,65 @@ public class Settings
         return new Settings();
     }
 
+    /// <summary>
+    /// Copies every persisted value into an existing instance, updating the collections in place so
+    /// the controls bound to them (reminders, notifications, settings window) keep working.
+    /// </summary>
+    internal void CopyFrom(Settings other)
+    {
+        foreach (var property in typeof(Settings).GetProperties())
+        {
+            if (!property.CanWrite || !property.CanRead) continue;
+            if (property.Name == nameof(CurrencyRates) || property.Name == nameof(Events)
+                || property.Name == nameof(Launch) || property.Name == nameof(Pinned)
+                || property.Name == nameof(UnitRecents) || property.Name == nameof(WeatherRecentCities)
+                || property.Name == nameof(WeatherPinnedCities) || property.Name == nameof(WorldClockCities)
+                || property.Name == nameof(WorldClockIds) || property.Name == nameof(HolidayAlertSlotsMinutes)) continue;
+            property.SetValue(this, property.GetValue(other));
+        }
+        CurrencyRates.Clear();
+        foreach (var kv in other.CurrencyRates) CurrencyRates[kv.Key] = kv.Value;
+        Events.Clear();
+        Events.AddRange(other.Events);
+        Launch.Clear();
+        Launch.AddRange(other.Launch);
+        Pinned.Clear();
+        Pinned.AddRange(other.Pinned);
+        UnitRecents.Clear();
+        UnitRecents.AddRange(other.UnitRecents);
+        WeatherRecentCities.Clear();
+        WeatherRecentCities.AddRange(other.WeatherRecentCities);
+        WeatherPinnedCities.Clear();
+        WeatherPinnedCities.AddRange(other.WeatherPinnedCities);
+        WorldClockCities.Clear();
+        WorldClockCities.AddRange(other.WorldClockCities);
+        WorldClockIds.Clear();
+        WorldClockIds.AddRange(other.WorldClockIds);
+        HolidayAlertSlotsMinutes.Clear();
+        HolidayAlertSlotsMinutes.AddRange(other.HolidayAlertSlotsMinutes);
+    }
+
+    /// <summary>
+    /// Re-reads settings.json from disk into this instance (used when the window is recreated, so
+    /// values saved just before a reload are never reverted to an older in-memory copy).
+    /// Returns null when the file could not be read.
+    /// </summary>
+    internal static Settings? Reload(Settings target)
+    {
+        try
+        {
+            var fresh = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath));
+            if (fresh == null) return null;
+            target.CopyFrom(fresh);
+            return target;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            LogPersistenceError("reload", ex);
+            return null;
+        }
+    }
+
     public void Save()
     {
         string? temporaryPath = null;
@@ -194,10 +262,35 @@ public class Settings
             Directory.CreateDirectory(Dir);
             temporaryPath = Path.Combine(Dir, $"settings.{Guid.NewGuid():N}.tmp");
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(this));
-            if (File.Exists(FilePath))
-                File.Replace(temporaryPath, FilePath, null);
-            else
-                File.Move(temporaryPath, FilePath);
+            try
+            {
+                if (File.Exists(FilePath))
+                    File.Replace(temporaryPath, FilePath, null);
+                else
+                    File.Move(temporaryPath, FilePath);
+            }
+            catch (IOException)
+            {
+                // File.Replace can fail with a sharing violation while a reader (antivirus, indexer,
+                // another process) holds settings.json open. Retry briefly before giving up.
+                bool replaced = false;
+                for (int attempt = 0; attempt < 5 && !replaced; attempt++)
+                {
+                    Thread.Sleep(60 + attempt * 40);
+                    try
+                    {
+                        if (File.Exists(FilePath))
+                            File.Replace(temporaryPath, FilePath, null);
+                        else
+                            File.Move(temporaryPath, FilePath);
+                        replaced = true;
+                    }
+                    catch (IOException)
+                    {
+                        if (attempt == 4) throw;
+                    }
+                }
+            }
             temporaryPath = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
@@ -242,4 +335,11 @@ public class Settings
 
     internal static void LogStartupError(string operation, Exception exception) =>
         LogPersistenceError($"startup {operation}", exception);
+
+    /// <summary>Re-reads settings.json into this instance (startup/tab refresh). Returns true when fresh data was applied.</summary>
+    internal static bool ReloadFromDisk(Settings target)
+    {
+        Settings? fresh = Reload(target);
+        return fresh != null;
+    }
 }

@@ -82,11 +82,28 @@ if (-not (Test-Path -LiteralPath $ExePath)) {
     exit 2
 }
 
+# Log the build/version stamp next to the exe so every logon trace shows which binary ran.
+$versionPath = Join-Path (Split-Path -Parent $ExePath) 'version.json'
+if (Test-Path -LiteralPath $versionPath) {
+    try {
+        $v = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
+        Write-StartupLog "Build stamp: version=$($v.version) builtUtc=$($v.builtUtc) exeSha256=$($v.exeSha256)"
+    } catch {
+        Write-StartupLog "Build stamp unreadable: $($_.Exception.Message)"
+    }
+} else {
+    Write-StartupLog 'Build stamp: version.json missing next to exe'
+}
+
 # Respect the single-instance mutex: only start if nothing named MyNotch is running.
 $existing = @(Get-Process -Name 'MyNotch' -ErrorAction SilentlyContinue)
 if ($existing.Count -gt 0) {
     $pids = ($existing | ForEach-Object { $_.Id }) -join ','
-    Write-StartupLog "Process check: MyNotch already running (pid $pids)"
+    $runningPaths = ($existing | ForEach-Object { $_.Path } | Where-Object { $_ }) -join ';'
+    Write-StartupLog "Process check: MyNotch already running (pid $pids, path=$runningPaths)"
+    if ($runningPaths -and ($runningPaths -ne $ExePath)) {
+        Write-StartupLog "WARNING: running MyNotch.exe is not the installed exe '$ExePath' (stale/duplicate binary); restart it from the installed path."
+    }
     # Launch the installed exe once with --show: the second instance posts WM_SHOWMYNOTCH
     # and exits, so the running instance restores/shows its window (tray, hidden, off-screen).
     try {

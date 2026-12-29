@@ -37,7 +37,7 @@ public partial class MainWindow : Window
     // Startup presentation: the compact eyes pill shows for 10 s after launch, then the S-curve
     // widens to show the time-based greeting for a few seconds before it settles back.
     const double GreetingDelaySeconds = 10.0;
-    const double GreetingHoldSeconds = 4.5;
+    const double GreetingHoldSeconds = 4.0;
     const double GreetingFadeSeconds = 0.35;
     const double GreetingExpandSeconds = 0.32;
     static readonly TimeSpan GreetingDelayInterval = TimeSpan.FromSeconds(GreetingDelaySeconds);
@@ -65,12 +65,12 @@ public partial class MainWindow : Window
     const double PillSidePad = 18;
     const double PillTimeColumnWidth = 84;
     const double PillBatteryColumnWidth = 56;
-    const double GreetingIconWidth = 36;
-    const double GreetingIconGap = 10;
-    const double GreetingPadLeft = 28;
-    const double GreetingPadRight = 20;
-    const double GreetingMarkHeight = 26;
-    const double GreetingFontSize = 21;
+    // Greeting pill geometry: the S-curve ears stay locked to the compact pill's size and the
+    // pill only grows in the middle (width) to fit the text plus balanced horizontal padding.
+    const double GreetingPadLeft = 32;
+    const double GreetingPadRight = 32;
+    const double GreetingFontSize = 25;
+    double _greetingEarWidth = 10;
 
     static readonly string[] Themes =
     {
@@ -200,6 +200,16 @@ public partial class MainWindow : Window
 
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        // Record the launched exe path, build stamp and the persisted startup state so every
+        // launch/reboot can be traced back to the exact binary and data files it loaded.
+        StartupDiagnostics.LogStartup();
+        LogStartupReloadStatus();
+        bool settingsReloaded = Settings.ReloadFromDisk(_st);
+        StartupDiagnostics.Log(settingsReloaded
+            ? $"Settings reload: OK ({_st.City}, theme={_st.Theme}, style={_st.NotchStyle}, events={_st.Events.Count})"
+            : "Settings reload: FAILED (using settings loaded at window construction)");
+        // The current day's holiday alert slots are already persisted in settings.json; only the
+        // first run of a new day should initialize them (EnsureHolidayAlertSchedule does that).
         InitializeHolidayAlertSchedule();
         if (!_st.ThemeDefaultMigrated)
         {
@@ -228,7 +238,8 @@ public partial class MainWindow : Window
         WeatherCityName.Text = string.IsNullOrWhiteSpace(_st.City) ? "Choose a city" : _st.City;
         WeatherUnitBtn.Content = _st.WeatherFahrenheit ? "°F" : "°C";
         SetWeatherView(0);
-        _st.Startup = IsStartup();
+        // Do not overwrite persisted settings from the startup task check here: StartupBtn reflects
+        // IsStartup(), and an explicit Startup toggle saves through SetStartupRegistration + Save.
         _st.AutoHideFullscreen = _st.VisibilityMode == "Smart";
         _st.Theme = Math.Clamp(_st.Theme, 0, Themes.Length - 1);
         if (_st.NotchStyle is not ("Notch" or "Island" or "Line"))
@@ -771,9 +782,11 @@ public partial class MainWindow : Window
         ResetFinishedGreeting();
         _timeBatteryQueued = false;
         _greetingActive = true;
+        // Lock the ear geometry to the compact pill's ear size so the ears never distort when the
+        // middle widens; only the centre span (width) changes for the greeting.
+        _greetingEarWidth = CompactEarWidth();
         string message = GreetingFor(DateTime.Now);
         GreetingText.Text = message;
-        StyleGreetingMark();
         Greeting.Visibility = Visibility.Visible;
         _greetingWidth = MeasureGreetingWidth(message);
         Greeting.Opacity = 0;
@@ -828,7 +841,7 @@ public partial class MainWindow : Window
         if (_open || IsDesktopMode) return;
         double target = expand
             ? Math.Max(_st.NotchWidth, _greetingWidth)
-            : (_greetingActive && _greetingWidth > 0 ? Math.Max(_st.NotchWidth, _greetingWidth) : _st.NotchWidth);
+            : _st.NotchWidth;
         _lastW = target;
         if (!_st.EnableAnimations || _saver)
         {
@@ -842,45 +855,24 @@ public partial class MainWindow : Window
         Notch.BeginAnimation(WidthProperty, new DoubleAnimation(target, dur) { EasingFunction = ease });
     }
 
-    // Crisp notch mark for the greeting: a white-outlined S-curve pill (same ear/radius proportions
-    // as the real notch, drawn at 36x26) so the icon reads clearly on the matte dark pill.
-    void StyleGreetingMark()
-    {
-        double w = GreetingIconWidth, h = GreetingMarkHeight;
-        double ear = Math.Min(7, w * 0.2);
-        double radius = Math.Min(11, Math.Min(h * 0.45, (w - 2 * ear) / 2));
-        double earHeight = Math.Max(0, h - radius);
-        double bottomY = h - radius;
-        const double k = 0.55228475;
-        double topCx = ear * 0.65, sideCy = earHeight * 0.35;
-        var fig = new PathFigure { StartPoint = new Point(0, 0), IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new BezierSegment(new Point(topCx, 0), new Point(ear, sideCy), new Point(ear, earHeight), true));
-        fig.Segments.Add(new LineSegment(new Point(ear, bottomY), true));
-        fig.Segments.Add(new BezierSegment(new Point(ear, bottomY + radius * k), new Point(ear + radius * (1 - k), h), new Point(ear + radius, h), true));
-        fig.Segments.Add(new LineSegment(new Point(w - ear - radius, h), true));
-        fig.Segments.Add(new BezierSegment(new Point(w - ear - radius * (1 - k), h), new Point(w - ear, bottomY + radius * k), new Point(w - ear, bottomY), true));
-        fig.Segments.Add(new LineSegment(new Point(w - ear, earHeight), true));
-        fig.Segments.Add(new BezierSegment(new Point(w - ear, sideCy), new Point(w - topCx, 0), new Point(w, 0), true));
-        var geo = new PathGeometry();
-        geo.Figures.Add(fig);
-        geo.Freeze();
-        GreetingShape.Data = geo;
-    }
-
-    // Measures the greeting (icon + gap + text) at its real typography and adds balanced padding so
-    // the expanded S-curve pill fits it without clipping or tight edges.
+    // Measures the greeting text at its real typography and adds equal left/right padding so the
+    // text sits dead-centre in the expanded S-curve pill without clipping or tight edges.
     double MeasureGreetingWidth(string message)
     {
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        GreetingText.FontSize = GreetingFontSize;
         var typeface = new Typeface(GreetingText.FontFamily, GreetingText.FontStyle,
             GreetingText.FontWeight, GreetingText.FontStretch);
         var formatted = new FormattedText(message, System.Globalization.CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight, typeface, GreetingText.FontSize, Brushes.White, dpi);
-        double content = GreetingIconWidth + GreetingIconGap + formatted.WidthIncludingTrailingWhitespace;
-        double width = GreetingPadLeft + content + GreetingPadRight;
+            FlowDirection.LeftToRight, typeface, GreetingFontSize, Brushes.White, dpi);
+        double width = GreetingPadLeft + formatted.WidthIncludingTrailingWhitespace + GreetingPadRight;
         // Never narrower than the compact eyes pill, never wider than the expanded card.
         return Math.Ceiling(Math.Clamp(width, _st.NotchWidth, 760));
     }
+
+    // The compact pill's S-curve ear width at rest (same rule as UpdateNotchGeometry for the
+    // collapsed height), based on the configured compact width rather than the expanded one.
+    double CompactEarWidth() => Math.Min(10, Math.Max(0, _st.NotchWidth) * 0.08);
 
     void EndStartupGreeting(bool showTimeBatteryAfter = false)
     {
@@ -1278,8 +1270,46 @@ public partial class MainWindow : Window
         if (i == 4)
         {
             _ = EnsureHolidaysLoaded();
-            RefreshEvents();
+            RefreshEvents(reloadFromDisk: true);
         }
+    }
+
+    // Logs the persisted data files MyNotch will load during startup (path, size, modified time,
+    // parse status) so startup.log shows exactly what was reloaded on this launch / reboot.
+    void LogStartupReloadStatus()
+    {
+        string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyNotch");
+        void LogFile(string name, Func<string> summarize)
+        {
+            string path = Path.Combine(appData, name);
+            if (!File.Exists(path))
+            {
+                StartupDiagnostics.Log($"Reload {name}: missing (defaults will be used)");
+                return;
+            }
+            try
+            {
+                var info = new FileInfo(path);
+                StartupDiagnostics.Log($"Reload {name}: found ({info.Length} bytes, modified {info.LastWriteTime:yyyy-MM-dd HH:mm:ss}) {summarize()}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                StartupDiagnostics.Log($"Reload {name}: FAILED ({ex.GetType().Name}: {ex.Message})");
+            }
+        }
+
+        LogFile("settings.json", () =>
+        {
+            var fresh = Settings.Load();
+            return $"parsed (city={fresh.City}, theme={fresh.Theme}, events={fresh.Events.Count})";
+        });
+        LogFile("reminders.json", () =>
+        {
+            var list = JsonSerializer.Deserialize<List<EventItem>>(File.ReadAllText(Path.Combine(appData, "reminders.json")));
+            return $"parsed ({list?.Count ?? 0} reminders)";
+        });
+        LogFile("notes.json", () => "present (notes)");
+        LogFile("weather-cache.json", () => "present (weather cache)");
     }
 
     void Pin_Click(object sender, RoutedEventArgs e)
@@ -1548,7 +1578,12 @@ public partial class MainWindow : Window
         double height = Notch.ActualHeight;
         if (width <= 0 || height <= 0) return;
 
-        double earWidth = Math.Min(_open ? 16 : 10, width * 0.08);
+        // During the greeting expansion the ears stay locked to the compact pill's ear size;
+        // the pill grows only in the middle, so the ears are never stretched or lost.
+        bool greetingPill = _greetingActive && height <= CollapsedHeight + 1;
+        double earWidth = greetingPill
+            ? _greetingEarWidth
+            : Math.Min(_open ? 16 : 10, width * 0.08);
         double bottomRadius = Math.Min(30, Math.Min(height, Math.Max(0, (width - 2 * earWidth) / 2)));
         double earHeight = Math.Min(Math.Min(height, 12), Math.Max(0, height - bottomRadius));
         PathGeometry geometry = BuildNotchGeometry(width, height, earWidth, earHeight, bottomRadius, _open);
@@ -1659,7 +1694,9 @@ public partial class MainWindow : Window
             SetStartupRegistration(settings.Startup);
 
         string oldCity = _st.City;
-        _st = settings;
+        // SettingsWindow edits the live Settings instance; re-read the persisted values into it
+        // (updating collections in place) so a reload never swaps the reference used by controls.
+        if (!Settings.ReloadFromDisk(_st)) _st = settings;
         _st.Save();
         ApplyTheme();
         ApplyEyes();
