@@ -215,6 +215,8 @@ public partial class MainWindow
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
+        OnDinoWindowStateChanged();
+        // Auto-pause the Dino runner when the window is minimised.
         if (!IsDesktopMode || _suppressStateSave) return;
         if (WindowState == WindowState.Normal)
         {
@@ -244,6 +246,12 @@ public partial class MainWindow
 
     void Notch_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (!e.Handled && _cur == DinoTabIndex && DinoGameHandleKeyDown(key, e.IsRepeat))
+        {
+            e.Handled = true;
+            return;
+        }
         if (IsDesktopMode && e.Key == Key.Escape)
         {
             SetWindowMode("Notch", persist: true);
@@ -387,6 +395,8 @@ public partial class MainWindow
         if (!IsVisible) Show();
         InitializeTray();
         if (IsWindowHiddenOrOffScreen()) RestorePositionOnScreen();
+        // Reopening from the tray always restarts the Dino session at the READY gate.
+        if (_cur == DinoTabIndex) OnDinoTabShown(true);
         if (IsDesktopMode)
         {
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;

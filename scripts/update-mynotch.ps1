@@ -218,10 +218,53 @@ function Get-Json($uri) {
         'Accept'     = 'application/vnd.github+json'
     }
     if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)" }
-    Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 30
+    Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec $script:NetTimeoutSec
 }
 
+# Offline safety: probe DNS/TCP quickly before touching the API. When the machine is offline
+# (no DNS, no route, all packets dropped) this returns false immediately instead of letting
+# Invoke-RestMethod hang for its full 30 s timeout. Never blocks startup or throws.
+function Test-Online {
+    param([string]$HostName = 'api.github.com', [int]$TimeoutMs = 2500)
+    try {
+        # Cheap OS-level network check first: if the machine reports no network, don't even
+        # attempt DNS (which can take 10+ s on a disconnected adapter).
+        try {
+            if ([System.Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable() -eq $false) { return $false }
+        } catch { }
+        # Resolve asynchronously with a hard wait so a broken/slow DNS server can never hang
+        # startup or the updater for minutes.
+        $dnsTask = [System.Net.Dns]::GetHostAddressesAsync($HostName)
+        if (-not $dnsTask.Wait($TimeoutMs)) { return $false }
+        $ips = @($dnsTask.Result)
+        if ($ips.Count -eq 0) { return $false }
+        $client = New-Object System.Net.Sockets.TcpClient
+        try {
+            $iar = $client.BeginConnect($ips[0], 443, $null, $null)
+            if (-not $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) { return $false }
+            $client.EndConnect($iar)
+            return $true
+        } finally { $client.Close() }
+    } catch { return $false }
+}
+
+function Write-OfflineAndExit {
+    param([string]$Detail, [int]$ExitCode = 0)
+    $msg = "Offline or unreachable ($Detail). Skipping update check - MyNotch keeps running with its local build."
+    Write-UpdateLog $msg
+    Write-Host $msg
+    exit $ExitCode
+}
+
+$script:NetTimeoutSec = 20
+
 Write-Host "Checking GitHub release '$ReleaseTag' in $Repo ..."
+if (-not (Test-Online -HostName 'api.github.com')) {
+    # Gateway offline (airplane mode, no Wi-Fi, firewall blocking github) - exit quietly so
+    # logon/startup/relaunch flows are never blocked or fail with a stack trace.
+    Write-OfflineAndExit 'no connectivity to api.github.com' 0
+}
+
 try {
     $release = Get-Json "https://api.github.com/repos/$Repo/releases/tags/$ReleaseTag"
 } catch {
@@ -229,7 +272,9 @@ try {
     if ($msg -match '404|Not Found') {
         throw "No '$ReleaseTag' release found in $Repo yet. Push to main so the release workflow publishes it, or pass -ReleaseTag <tag> / -Repo owner/repo."
     }
-    throw
+    # Any network/transport failure at this point is treated as offline. The local install
+    # (and blocked-at-the-edges user data in %APPDATA%\MyNotch) is left untouched.
+    Write-OfflineAndExit $msg 0
 }
 $remoteTag = [string]$release.tag_name
 
@@ -244,11 +289,19 @@ if ($null -eq $zipAsset) { throw "Release '$ReleaseTag' has no asset named '$ass
 $remoteVersion = $remoteTag
 $remoteSha = $null
 if ($versionAsset) {
-    $remoteVersion = [string](Invoke-RestMethod -Uri $versionAsset.browser_download_url -Headers @{ 'User-Agent' = 'MyNotch-Updater' } -TimeoutSec 30).version
+    try {
+        $remoteVersion = [string](Invoke-RestMethod -Uri $versionAsset.browser_download_url -Headers @{ 'User-Agent' = 'MyNotch-Updater' } -TimeoutSec $script:NetTimeoutSec).version
+    } catch {
+        Write-OfflineAndExit $_.Exception.Message 0
+    }
 }
 if ($shaAsset) {
-    $shaText = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec 30).Content
-    if ($shaText -match '([0-9a-fA-F]{64})') { $remoteSha = $Matches[1].ToLowerInvariant() }
+    try {
+        $shaText = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec $script:NetTimeoutSec).Content
+        if ($shaText -match '([0-9a-fA-F]{64})') { $remoteSha = $Matches[1].ToLowerInvariant() }
+    } catch {
+        Write-OfflineAndExit $_.Exception.Message 0
+    }
 }
 
 # Fallback: GitHub's asset digest field (sha256:...) when the .sha256 asset is missing.
@@ -278,7 +331,12 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     $zipPath = Join-Path $tempDir $assetName
     Write-Host "Downloading $($zipAsset.browser_download_url) ..."
-    Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+    try {
+        Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+    } catch {
+        # Drop mid-download (airplane mode, hotspot gone) must leave the install untouched.
+        Write-OfflineAndExit $_.Exception.Message 0
+    }
 
     $actualSha = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
     if ($remoteSha) {

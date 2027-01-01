@@ -1,0 +1,493 @@
+// ---------- Human runner (articulated, 2D crisp + 2.5D shaded) ----------
+    // A proportioned ~7-head-tall adult runner drawn as one unified capsule skeleton:
+    // head, neck, torso, navy jersey, shorts, swinging arms (shoulder→elbow→hand) and
+    // alternating running legs (hip→knee→foot + boot). The whole stunt is anchored at the
+    // pelvis; every pose (run / jump / duck / KO) is built from joint angles, then shaded
+    // with directional gradients, rim lights and a ground contact shadow.
+    struct DinoPose
+    {
+        public Point Pelvis;
+        public Point Chest;
+        public Point Head;
+        public Point Shoulder;     // where the arms attach (just below the neck)
+        public double TorsoWidth;
+        public Point HipFront, KneeFront, FootFront;
+        public Point HipBack, KneeBack, FootBack;
+        public Point ShoulderFront, ElbowFront, HandFront;
+        public Point ShoulderBack, ElbowBack, HandBack;
+        public bool Airborne;      // true for jump / KO: the ground shadow sits under the runner
+        public bool GoodPose;      // true for run / jump / duck poses (false = KO)
+    }
+
+    // Angles: 0 = straight down, positive = swung toward the back (+X), negative = forward (-X).
+    static Point DinoAt(Point origin, double angleDeg, double length)
+    {
+        double a = angleDeg * Math.PI / 180.0;
+        return new Point(origin.X + Math.Sin(a) * length, origin.Y + Math.Cos(a) * length);
+    }
+
+    static StreamGeometry DinoBodyGeometry(Point a, Point b, double rA, double rB)
+    {
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            DinoAddCapsule(ctx, a, b, rA, rB);
+            DinoAddDisc(ctx, a, rA);
+            DinoAddDisc(ctx, b, rB);
+        }
+        g.Freeze();
+        return g;
+    }
+
+    static StreamGeometry DinoLimbGeometry(Point a, Point b, Point c, double widthA, double widthB, double widthC)
+    {
+        // Tapered two-segment capsule: joint discs bridged by quads, filled as one unioned
+        // silhouette so there are no seams or joint gaps between the segments.
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            DinoAddCapsule(ctx, a, b, widthA, widthB);
+            DinoAddCapsule(ctx, b, c, widthB, widthC);
+            DinoAddDisc(ctx, a, widthA);
+            DinoAddDisc(ctx, b, widthB);
+            DinoAddDisc(ctx, c, widthC);
+        }
+        g.Freeze();
+        return g;
+    }
+
+    static void DinoAddDisc(StreamGeometryContext ctx, Point p, double r)
+    {
+        ctx.BeginFigure(new Point(p.X + r, p.Y), true, true);
+        ctx.ArcTo(new Point(p.X, p.Y + r), new Size(r, r), 0, false, SweepDirection.Clockwise, true, true);
+        ctx.ArcTo(new Point(p.X - r, p.Y), new Size(r, r), 0, false, SweepDirection.Clockwise, true, true);
+        ctx.ArcTo(new Point(p.X, p.Y - r), new Size(r, r), 0, false, SweepDirection.Clockwise, true, true);
+        ctx.ArcTo(new Point(p.X + r, p.Y), new Size(r, r), 0, false, SweepDirection.Clockwise, true, true);
+    }
+
+    static void DinoAddCapsule(StreamGeometryContext ctx, Point a, Point b, double ra, double rb)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        if (len < 1e-4) return;
+        double nx = -dy / len, ny = dx / len;
+        ctx.BeginFigure(new Point(a.X + nx * ra, a.Y + ny * ra), true, true);
+        ctx.LineTo(new Point(b.X + nx * rb, b.Y + ny * rb), true, true);
+        ctx.LineTo(new Point(b.X - nx * rb, b.Y - ny * rb), true, true);
+        ctx.LineTo(new Point(a.X - nx * ra, a.Y - ny * ra), true, true);
+    }
+
+    // Lighting palette (monochrome #0D0E11 / #FFFFFF with a cool moon rim on the left).
+    static LinearGradientBrush DinoGradient(string a, string b, double angle)
+    {
+        var br = new LinearGradientBrush(
+            (Color)ColorConverter.ConvertFromString(a),
+            (Color)ColorConverter.ConvertFromString(b), angle);
+        br.Freeze();
+        return br;
+    }
+
+    static Point Lerp(Point a, Point b, double t) => new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
+
+    static double EaseOut(double t) => 1 - (1 - t) * (1 - t);
+
+    static void DinoDrawCapsuleShaded(DrawingContext dc, Point a, Point b, Point c,
+        double wA, double wB, double wC, Brush fill, double rimAlpha = 1)
+    {
+        var limb = DinoLimbGeometry(a, b, c, wA, wB, wC);
+        dc.DrawGeometry(fill, null, limb);
+
+        // Cool form shadow along the trailing (back/right) edge of each segment.
+        var shade = new Pen(Br("#7E8596"), Math.Max(1.1, wC * 0.42)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dc.DrawLine(shade, Lerp(a, b, 0.78), Lerp(b, c, 0.62));
+        // Lit rim along the leading (front/left) edge.
+        var rim = new Pen(Br("#FFFFFF"), Math.Max(0.8, wC * 0.3)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dc.DrawLine(rim, Lerp(a, b, 0.12), Lerp(a, b, 0.88));
+        dc.DrawLine(rim, Lerp(b, c, 0.12), Lerp(b, c, 0.58));
+    }
+
+    void DrawDinoPlayer(DrawingContext dc)
+    {
+        // Crash shake: brief decaying offset right after the collision.
+        double shakeX = 0, shakeY = 0;
+        if (_dinoShake > 0 && _dinoFlashUntilUtc != default)
+        {
+            double msSince = (DateTime.UtcNow - _dinoFlashUntilUtc).TotalMilliseconds;
+            if (msSince < 220)
+            {
+                shakeX = Math.Sin(msSince / 9.0) * 2.4 * _dinoShake;
+                shakeY = Math.Cos(msSince / 7.0) * 1.6 * _dinoShake;
+            }
+        }
+
+        double x = DinoPlayerX + shakeX;
+        double blend = _dinoDuckBlend;
+        // How high the runner currently is lifted off the ground (0 on the ground).
+        double lift = Math.Max(0, (DinoGroundY - DinoPlayerHeight) - _dinoPlayerY);
+
+        DinoPose pose = BuildDinoPose(x, blend, lift);
+
+        // --- Ground contact shadow: an ellipse under the runner that shrinks/fades with height ---
+        if (pose.GoodPose)
+        {
+            double k = Math.Clamp(1 - lift / 86.0, 0.22, 1);
+            byte alpha = (byte)(76 * k);
+            var sb = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+            sb.Freeze();
+            dc.DrawEllipse(sb, null, new Point(pose.Pelvis.X - 2, DinoGroundY + 1.6), 17 * k + 5, 2.6 * k + 1);
+        }
+
+        // Monochrome shading: near limbs pure white → cool grey, far limbs darker for depth.
+        var nearFill = DinoGradient("#FFFFFF", "#C3C9D6", 90);
+        var farFill = DinoGradient("#BFC5D2", "#7C8394", 90);
+        var nearSkin = DinoGradient("#F4F6FB", "#B9C0D0", 90);
+        var farSkin = DinoGradient("#AEB5C5", "#78808F", 90);
+        var torsoFill = DinoGradient("#FFFFFF", "#A9B0C0", 0);
+        var shortsFill = DinoGradient("#3A3E4A", "#15171D", 90);
+
+        // ---- Back (far) arm + back leg first, so the torso sits over their joints ----
+        DinoDrawCapsuleShaded(dc, pose.ShoulderBack, pose.ElbowBack, pose.HandBack, 4.6, 3.9, 3.3, farSkin);
+        dc.DrawEllipse(farSkin, null, pose.HandBack, 3.4, 3.4);
+        DrawDinoLeg(dc, pose, pose.HipBack, pose.KneeBack, pose.FootBack, farFill, farSkin, far: true);
+
+        // ---- Torso: a tapered torso capsule from pelvis to shoulders + jersey/short blocks ----
+        var torsoGeo = DinoBodyGeometry(pose.Pelvis, pose.Chest, pose.TorsoWidth * 0.5, pose.TorsoWidth * 0.5 + 1.4);
+        dc.DrawGeometry(torsoFill, null, torsoGeo);
+        DrawDinoTorsoDetails(dc, pose);
+
+        // ---- Head + neck (neck drawn first, then skull over it) ----
+        DrawDinoHead(dc, pose);
+
+        // ---- Front (near) leg + arm over the torso ----
+        DrawDinoLeg(dc, pose, pose.HipFront, pose.KneeFront, pose.FootFront, nearFill, nearSkin, far: false);
+        DinoDrawCapsuleShaded(dc, pose.ShoulderFront, pose.ElbowFront, pose.HandFront, 5.0, 4.2, 3.5, nearSkin);
+        dc.DrawEllipse(nearSkin, null, pose.HandFront, 3.6, 3.6);
+        // Crisp trim line on the near forearm so the arm reads against the torso.
+        dc.DrawLine(new Pen(Br("#FFFFFF"), 0.9) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+            Lerp(pose.ElbowFront, pose.HandFront, 0.12), Lerp(pose.ElbowFront, pose.HandFront, 0.9));
+    }
+
+    void DrawDinoTorsoDetails(DrawingContext dc, DinoPose pose)
+    {
+        // Form shadow on the trailing side of the torso + lit rim on the leading edge.
+        Point a = pose.Pelvis, b = pose.Chest;
+        double halfW = pose.TorsoWidth * 0.5;
+        Point p0 = Lerp(a, b, 0.06);
+        Point p1 = Lerp(a, b, 0.96);
+        var shade = new Pen(Br("#8A91A2"), 2.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dc.DrawLine(shade, new Point(p0.X + halfW - 1.9, p0.Y), new Point(p1.X + halfW - 1.4, p1.Y));
+        var rim = new Pen(Br("#FFFFFF"), 1.25) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dc.DrawLine(rim, new Point(p0.X - halfW + 1.6, p0.Y), new Point(p1.X - halfW + 0.9, p1.Y));
+
+        // Mid-torso jersey band (dark stripe reads as sportswear against the white torso).
+        Point m0 = Lerp(a, b, 0.44);
+        dc.DrawLine(new Pen(Br("#5F6676"), 2.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+            new Point(m0.X - halfW * 0.88, m0.Y), new Point(m0.X + halfW * 0.88, m0.Y));
+
+        // Shorts block over the pelvis (rounded, darker, with a small rim highlight).
+        double sx = pose.Pelvis.X, sy = pose.Pelvis.Y;
+        var shorts = DinoGradient("#3A3E4A", "#15171D", 90);
+        dc.DrawRoundedRectangle(shorts, null, new Rect(sx - halfW - 0.5, sy - 2.6, halfW * 2 + 1, 9.5), 3.6, 3.6);
+        dc.DrawLine(new Pen(Br("#6E7587"), 0.9) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+            new Point(sx - halfW + 2, sy - 1.2), new Point(sx - halfW * 0.2, sy - 1.6));
+    }
+
+    void DrawDinoLeg(DrawingContext dc, DinoPose pose, Point hip, Point knee, Point foot, Brush fill, Brush skin, bool far)
+    {
+        // Thigh + shin as one shaded capsule, then a distinct boot at the foot.
+        DinoDrawCapsuleShaded(dc, hip, knee, foot, 6.9, 5.4, 4.3, fill);
+
+        double fx = foot.X, fy = foot.Y;
+        var boot = new StreamGeometry();
+        using (var ctx = boot.Open())
+        {
+            ctx.BeginFigure(new Point(fx - 2.0, fy - 4.4), true, true);
+            ctx.LineTo(new Point(fx + 3.8, fy - 3.4), true, true);
+            ctx.LineTo(new Point(fx + 4.4, fy + 1.8), true, true);
+            ctx.LineTo(new Point(fx - 8.0, fy + 1.8), true, true);
+            ctx.LineTo(new Point(fx - 7.2, fy - 0.7), true, true);
+            ctx.LineTo(new Point(fx - 2.0, fy - 4.4), true, true);
+        }
+        boot.Freeze();
+        var bootBrush = far ? DinoGradient("#DCE0E9", "#929AA9", 90) : DinoGradient("#FFFFFF", "#CAD0DC", 90);
+        dc.DrawGeometry(bootBrush, new Pen(Br("#0D0E11"), 0.95) { LineJoin = PenLineJoin.Round }, boot);
+        // Sole line for a crisp read against the ground.
+        dc.DrawLine(new Pen(Br("#474C5A"), 1.05) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+            new Point(fx - 7.6, fy + 1.7), new Point(fx + 4.2, fy + 1.7));
+    }
+
+    void DrawDinoHead(DrawingContext dc, DinoPose pose)
+    {
+        double hx = pose.Head.X, hy = pose.Head.Y;
+        const double r = 8.4;
+
+        // Neck: short shaded capsule from the chest to the head base.
+        var neck = DinoBodyGeometry(pose.Chest, new Point(hx + 1.4, hy + r - 1.8), 4.4, 3.6);
+        dc.DrawGeometry(DinoGradient("#E9EBF2", "#9AA1B2", 0), null, neck);
+        // Collar shadow under the jaw.
+        dc.DrawEllipse(Br("#7E8596"), null, new Point(hx + 1.4, hy + r - 3.2), 5.2, 2.4);
+
+        // Hair cap (dark, top/back of the skull → crisp silhouette that pops on the sky).
+        var hair = new StreamGeometry();
+        using (var ctx = hair.Open())
+        {
+            ctx.BeginFigure(new Point(hx - r + 0.5, hy - 1.4), true, true);
+            ctx.ArcTo(new Point(hx + r - 0.3, hy - 1.0), new Size(r, r), 0, false, SweepDirection.Clockwise, true, true);
+            ctx.LineTo(new Point(hx + r - 1.5, hy + 0.3), true, true);
+            ctx.LineTo(new Point(hx + 3.0, hy - 1.6), true, true);
+            ctx.LineTo(new Point(hx + 0.4, hy - 4.6), true, true);
+            ctx.LineTo(new Point(hx - 3.2, hy - 2.6), true, true);
+            ctx.LineTo(new Point(hx - r + 1.8, hy - 3.0), true, true);
+            ctx.LineTo(new Point(hx - r + 0.5, hy - 1.4), true, true);
+        }
+        hair.Freeze();
+
+        // Skull: layered radial gradient for 2.5D volume (lit from the upper-left moon).
+        var skull = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.30, 0.26),
+            Center = new Point(0.5, 0.5),
+            RadiusX = 0.78,
+            RadiusY = 0.78
+        };
+        skull.GradientStops.Add(new GradientStop(Color.FromRgb(255, 255, 255), 0.0));
+        skull.GradientStops.Add(new GradientStop(Color.FromRgb(230, 233, 241), 0.48));
+        skull.GradientStops.Add(new GradientStop(Color.FromRgb(132, 138, 156), 1.0));
+        skull.Freeze();
+        dc.DrawEllipse(skull, null, new Point(hx, hy), r, r * 1.05);
+
+        // Ear
+        dc.DrawEllipse(Br("#9CA3B3"), null, new Point(hx + 2.8, hy + 1.4), 1.8, 2.5);
+
+        // Hair over the skull.
+        dc.DrawGeometry(DinoGradient("#2A2C35", "#0D0E11", 90), null, hair);
+
+        // Headband + fluttering tie.
+        var bandPen = new Pen(Br("#FFFFFF"), 1.7) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        dc.DrawLine(bandPen, new Point(hx - 6.4, hy - 3.2), new Point(hx + 5.8, hy - 4.4));
+        double flutter = Math.Sin(_dinoTime * 13) * 2.2;
+        var tie = new StreamGeometry();
+        using (var ctx = tie.Open())
+        {
+            ctx.BeginFigure(new Point(hx + 5.4, hy - 4.2), true, true);
+            ctx.QuadraticBezierTo(new Point(hx + 11, hy - 5 + flutter * 0.4), new Point(hx + 16.5, hy - 2.4 + flutter), true, true);
+            ctx.QuadraticBezierTo(new Point(hx + 10.4, hy - 2.6 + flutter * 0.5), new Point(hx + 5.0, hy - 2.8), true, true);
+        }
+        tie.Freeze();
+        dc.DrawGeometry(Br("#FFFFFF"), null, tie);
+
+        // Face (facing left = direction of travel).
+        if (_dinoGameOver)
+        {
+            // KO: eyes squeezed shut (two angled dashes), flat mouth, a small sweat drop — no stray x.
+            var shut = new Pen(Br("#0D0E11"), 1.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+            dc.DrawLine(shut, new Point(hx - 5.2, hy + 0.4), new Point(hx - 2.2, hy + 1.6));
+            dc.DrawLine(shut, new Point(hx - 0.6, hy + 1.4), new Point(hx + 2.0, hy + 0.4));
+            dc.DrawLine(new Pen(Br("#0D0E11"), 1.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+                new Point(hx - 4.2, hy + 4.6), new Point(hx - 1.2, hy + 4.2));
+            dc.DrawEllipse(Br("#9FB6D6"), null, new Point(hx + 8.4, hy - 1.2), 1.5, 2.1);
+        }
+        else
+        {
+            // Eye: crisp dark oval with a white specular dot; blinks while idling.
+            bool blinking = _dinoBlink && !_dinoStarted;
+            double eyeH = blinking ? 0.7 : 2.3;
+            dc.DrawEllipse(Br("#0D0E11"), null, new Point(hx - 3.4, hy + 0.8), 1.8, eyeH);
+            if (!blinking)
+                dc.DrawEllipse(Br("#FFFFFF"), null, new Point(hx - 3.9, hy + 0.1), 0.55, 0.55);
+            // Determined brow
+            dc.DrawLine(new Pen(Br("#2A2C35"), 1.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+                new Point(hx - 5.4, hy - 1.5), new Point(hx - 1.6, hy - 0.8));
+            // Nose
+            dc.DrawEllipse(Br("#C3C9D6"), null, new Point(hx - 8.0, hy + 2.2), 1.3, 1.5);
+            // Mouth: small "o" while ducking, otherwise a short determined line.
+            if (pose.GoodPose && pose.TorsoWidth <= 14.6)
+                dc.DrawEllipse(Br("#0D0E11"), null, new Point(hx - 3.4, hy + 4.6), 1.4, 1.2);
+            else
+                dc.DrawLine(new Pen(Br("#0D0E11"), 1.2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round },
+                    new Point(hx - 5.2, hy + 4.6), new Point(hx - 1.8, hy + 4.9));
+        }
+    }
+
+    DinoPose BuildDinoPose(double x, double blend, double lift)
+    {
+        // Logical ground-contact point for the feet (lift raises the whole runner when jumping).
+        double footBaseY = DinoGroundY - lift;
+
+        // ---- Runner proportions: ~7 heads tall, built from joint angles ----
+        const double thigh = 16.5, shin = 17.5, torsoH = 27.0, headR = 8.4;
+        const double upperArm = 12.5, foreArm = 11.5;
+
+        if (_dinoGameOver)
+        {
+            // ---- KO: a clean, readable seated slump on the ground (no floating stray x) ----
+            // Pelvis low at the back, torso propped leaning back, legs stretched forward, arms
+            // resting limp beside the body. Everything sits over the ground line.
+            Point koPelvis = new(x + 16, DinoGroundY - 12.5);
+            double rad = 56 * Math.PI / 180.0;
+            Point koChest = new(koPelvis.X + Math.Sin(rad) * torsoH, koPelvis.Y - Math.Cos(rad) * torsoH);
+            Point koHead = new(koChest.X + Math.Sin(rad) * (headR + 2.6), koChest.Y - Math.Cos(rad) * (headR + 2.6));
+            Point koShoulder = Lerp(koPelvis, koChest, 0.86);
+            Point koHipF = new(koPelvis.X + 3, koPelvis.Y - 1);
+            Point koHipB = new(koPelvis.X + 1, koPelvis.Y + 1);
+            Point koKneeF = new(koPelvis.X + 17, DinoGroundY - 12.6);
+            Point koFootF = new(koPelvis.X + 32, DinoGroundY - 1.8);
+            Point koKneeB = new(koPelvis.X + 13, DinoGroundY - 8.0);
+            Point koFootB = new(koPelvis.X + 28, DinoGroundY - 1.4);
+            Point koShF = new(koShoulder.X + 1.5, koShoulder.Y + 4);
+            Point koShB = new(koShoulder.X - 1.5, koShoulder.Y + 3);
+            Point koElbowF = new(koShF.X + 7.0, koShF.Y + 8.5);
+            Point koHandF = new(koElbowF.X + 1.0, DinoGroundY - 3.4);
+            Point koElbowB = new(koShB.X + 2.0, koShB.Y + 9.5);
+            Point koHandB = new(koElbowB.X - 1.5, DinoGroundY - 2.8);
+            return new DinoPose
+            {
+                Pelvis = koPelvis,
+                Chest = koChest,
+                Head = koHead,
+                Shoulder = koShoulder,
+                TorsoWidth = 16.5,
+                HipFront = koHipF, KneeFront = koKneeF, FootFront = koFootF,
+                HipBack = koHipB, KneeBack = koKneeB, FootBack = koFootB,
+                ShoulderFront = koShF, ElbowFront = koElbowF, HandFront = koHandF,
+                ShoulderBack = koShB, ElbowBack = koElbowB, HandBack = koHandB,
+                Airborne = false,
+                GoodPose = false
+            };
+        }
+
+        if (blend > 0.55)
+        {
+            // ---- Duck / slide: low and fast — head tucked forward, legs reaching ahead, arms swept back ----
+            Point duckPelvis = new(x + 24, footBaseY - 9.5);
+            Point duckChest = new(duckPelvis.X - 8.5, duckPelvis.Y - 9.5);
+            Point duckHead = new(duckChest.X - 9.5, duckChest.Y - 6.5);
+            Point duckShoulder = Lerp(duckPelvis, duckChest, 0.86);
+            Point duckKneeFront = new(duckPelvis.X + 15, footBaseY - 9.5);
+            Point duckFootFront = new(duckPelvis.X + 31, footBaseY - 1.6);
+            Point duckKneeBack = new(duckPelvis.X + 13, footBaseY - 5.4);
+            Point duckFootBack = new(duckPelvis.X + 28, footBaseY - 1.1);
+            Point duckElbowFront = new(duckShoulder.X + 9.5, duckShoulder.Y + 4.8);
+            Point duckHandFront = new(duckElbowFront.X + 9.0, duckElbowFront.Y + 2.6);
+            Point duckElbowBack = new(duckShoulder.X + 8.0, duckShoulder.Y + 8.6);
+            Point duckHandBack = new(duckElbowBack.X + 10.0, duckElbowBack.Y + 1.8);
+            return new DinoPose
+            {
+                Pelvis = duckPelvis,
+                Chest = duckChest,
+                Head = duckHead,
+                Shoulder = duckShoulder,
+                TorsoWidth = 14.5,
+                HipFront = duckPelvis, KneeFront = duckKneeFront, FootFront = duckFootFront,
+                HipBack = duckPelvis, KneeBack = duckKneeBack, FootBack = duckFootBack,
+                ShoulderFront = duckShoulder, ElbowFront = duckElbowFront, HandFront = duckHandFront,
+                ShoulderBack = duckShoulder, ElbowBack = duckElbowBack, HandBack = duckHandBack,
+                Airborne = false,
+                GoodPose = true
+            };
+        }
+
+        if (_dinoJumped)
+        {
+            // ---- Jump: one knee driven up, one leg trailing, arms pumping ----
+            double up = Math.Clamp(-_dinoVelocityY / 940.0, -1, 1); // +1 rising, -1 falling
+            Point jumpPelvis = new(x + 24, footBaseY - 21);
+            Point jumpChest = new(jumpPelvis.X - 3.2, jumpPelvis.Y - torsoH + 0.8);
+            Point jumpHead = new(jumpChest.X - 3.0 - up * 1.6, jumpChest.Y - headR - 4.6);
+            Point jumpShoulder = Lerp(jumpPelvis, jumpChest, 0.86);
+            Point jumpKneeFront = new(jumpPelvis.X - 12, jumpPelvis.Y + 9 - up * 4);
+            Point jumpFootFront = new(jumpKneeFront.X - 8 + up * 3, jumpKneeFront.Y + 16);
+            Point jumpKneeBack = new(jumpPelvis.X + 12, jumpPelvis.Y + 11 - up * 3);
+            Point jumpFootBack = new(jumpKneeBack.X + 13 - up * 4, jumpKneeBack.Y + 15);
+            Point jumpElbowFront = new(jumpShoulder.X - 7, jumpShoulder.Y + 5.5);
+            Point jumpHandFront = new(jumpElbowFront.X - 4 + up * 5, jumpElbowFront.Y - 11);
+            Point jumpElbowBack = new(jumpShoulder.X + 8, jumpShoulder.Y + 4);
+            Point jumpHandBack = new(jumpElbowBack.X + 9 - up * 4, jumpElbowBack.Y + 8);
+            return new DinoPose
+            {
+                Pelvis = jumpPelvis,
+                Chest = jumpChest,
+                Head = jumpHead,
+                Shoulder = jumpShoulder,
+                TorsoWidth = 16.0,
+                HipFront = jumpPelvis, KneeFront = jumpKneeFront, FootFront = jumpFootFront,
+                HipBack = jumpPelvis, KneeBack = jumpKneeBack, FootBack = jumpFootBack,
+                ShoulderFront = jumpShoulder, ElbowFront = jumpElbowFront, HandFront = jumpHandFront,
+                ShoulderBack = jumpShoulder, ElbowBack = jumpElbowBack, HandBack = jumpHandBack,
+                Airborne = true,
+                GoodPose = true
+            };
+        }
+
+        // ---- Run cycle (or idle stance before the run starts) ----
+        double phase = _dinoStarted ? _dinoRunFrame * 11.5 : _dinoTime * 2.2;
+        double s = Math.Sin(phase);
+        double c = Math.Cos(phase);
+        double amp = _dinoStarted ? 1.0 : 0.0;
+
+        // Vertical bob: lowest at the passing pose, highest mid-stride.
+        double bob = (0.5 - 0.5 * Math.Cos(phase * 2)) * 2.6 * amp;
+
+        // Pelvis sits at the top of the legs; feet reach the ground line. Small compensations
+        // keep the boot soles exactly on the ground at rest.
+        Point pelvis = new(x + 23, footBaseY - thigh - shin - 1.9 - bob * 0.35);
+        Point chest = new(pelvis.X - 4.2, pelvis.Y - torsoH + 0.6 + bob * 0.35);
+        Point head = new(chest.X - 2.2 + amp * c * 0.5, chest.Y - headR - 5.2);
+        Point shoulder = Lerp(pelvis, chest, 0.86);
+
+        // Legs: thigh swings ±34°, the shin lags so the knee bends on the recovery swing.
+        double thighFront = (34 * s) * amp;
+        double thighBack = (-34 * s) * amp;
+        double shinFront = thighFront - 34 * Math.Max(0, c) * amp - 6 * amp;
+        double shinBack = thighBack - 34 * Math.Max(0, -c) * amp - 6 * amp;
+        if (amp == 0)
+        {
+            // Idle: relaxed two-point stance.
+            thighFront = 8; shinFront = 0;
+            thighBack = -8; shinBack = 0;
+        }
+        Point kneeFront = DinoAt(pelvis, thighFront, thigh);
+        Point footFront = ClampFoot(DinoAt(kneeFront, shinFront, shin), footBaseY);
+        Point kneeBack = DinoAt(pelvis, thighBack, thigh);
+        Point footBack = ClampFoot(DinoAt(kneeBack, shinBack, shin), footBaseY);
+
+        // Arms swing opposite the legs, elbows bent.
+        double armFront = (-40 * s) * amp - 4;
+        double armBack = (40 * s) * amp - 4;
+        double foreFront = armFront - 62 - 14 * Math.Max(0, -s) * amp;
+        double foreBack = armBack - 62 - 14 * Math.Max(0, s) * amp;
+        Point elbowFront = DinoAt(shoulder, armFront, upperArm);
+        Point handFront = DinoAt(elbowFront, foreFront, foreArm);
+        Point elbowBack = DinoAt(shoulder, armBack, upperArm);
+        Point handBack = DinoAt(elbowBack, foreBack, foreArm);
+        if (amp == 0)
+        {
+            armFront = -6; foreFront = -24;
+            armBack = 6; foreBack = -24;
+            elbowFront = DinoAt(shoulder, armFront, upperArm);
+            handFront = DinoAt(elbowFront, foreFront, foreArm);
+            elbowBack = DinoAt(shoulder, armBack, upperArm);
+            handBack = DinoAt(elbowBack, foreBack, foreArm);
+        }
+
+        return new DinoPose
+        {
+            Pelvis = pelvis,
+            Chest = chest,
+            Head = head,
+            Shoulder = shoulder,
+            TorsoWidth = 16.0,
+            HipFront = pelvis, KneeFront = kneeFront, FootFront = footFront,
+            HipBack = pelvis, KneeBack = kneeBack, FootBack = footBack,
+            ShoulderFront = shoulder, ElbowFront = elbowFront, HandFront = handFront,
+            ShoulderBack = shoulder, ElbowBack = elbowBack, HandBack = handBack,
+            Airborne = false,
+            GoodPose = true
+        };
+    }
+
+    static Point ClampFoot(Point foot, double groundY)
+    {
+        // The boot's sole sits ~1.7 px below the ankle point; keep it on the ground line.
+        return foot.Y > groundY ? new Point(foot.X, groundY) : foot;
+    }

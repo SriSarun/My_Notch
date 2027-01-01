@@ -157,7 +157,12 @@ try {
             Write-StartupLog "Exit code: $($proc.ExitCode)"
             exit 1
         }
-        Write-StartupLog "Launch OK: started MyNotch.exe (pid $($proc.Id))"
+        $actualPath = ''
+        try { $actualPath = (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue).Path } catch { }
+        Write-StartupLog "Launch OK: started MyNotch.exe (pid $($proc.Id), path=`"$actualPath`", expected=`"$ExePath`")"
+        if ($actualPath -and ($actualPath -ne $ExePath)) {
+            Write-StartupLog "WARNING: launched path '$actualPath' differs from installed '$ExePath'."
+        }
     } else {
         Write-StartupLog 'Launch FAILED: Start-Process returned no process handle'
         Write-StartupLog 'Exit code: 1'

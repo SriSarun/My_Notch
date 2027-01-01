@@ -14,4 +14,30 @@
   <ItemGroup>
     <AssemblyMetadata Include="MyNotchUpdaterRepo" Value="$(MyNotchRepo)" Condition="'$(MyNotchRepo)' != ''" />
   </ItemGroup>
+
+  <!--
+    Keep the installed app (%LOCALAPPDATA%\MyNotch\app) in sync with every local build so
+    VS Code / `dotnet build` never leaves a stale binary behind that the "MyNotch AutoStart"
+    logon task would launch at reboot. Skips in CI/publish (-p:SkipDevSync=true) and when the
+    build output has no exe (design-time). Never touches %APPDATA%\MyNotch user data.
+  -->
+  <Target Name="MyNotchKillRunning" BeforeTargets="BeforeBuild;CoreCompile">
+    <!-- A running MyNotch.exe (bin\Debug from `dotnet run` / the installed copy) locks the
+         build output, which fails the build and leaves a stale binary running. Stop it first. -->
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\scripts\kill-mynotch.ps1&quot;"
+          ContinueOnError="true" IgnoreExitCode="true" />
+  </Target>
+
+  <Target Name="MyNotchDevSync" AfterTargets="Build"
+          Condition="'$(SkipDevSync)' != 'true' and '$(Configuration)' == 'Debug' and Exists('$(OutputPath)MyNotch.exe')">
+    <PropertyGroup>
+      <_MyNotchDevSyncDir>$(MSBuildProjectDirectory)\$(OutputPath)</_MyNotchDevSyncDir>
+      <_MyNotchDevSyncDir>$(_MyNotchDevSyncDir.TrimEnd('\'))</_MyNotchDevSyncDir>
+      <!-- -p:Relaunch=false keeps the app closed after build (e.g. automated checks). -->
+      <_MyNotchDevSyncNoRelaunch Condition="'$(Relaunch)' == 'false'">-NoRelaunch</_MyNotchDevSyncNoRelaunch>
+      <_MyNotchDevSyncNoRelaunch Condition="'$(Relaunch)' != 'false'" />
+    </PropertyGroup>
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\scripts\dev-sync.ps1&quot; -BuildDir &quot;$(_MyNotchDevSyncDir)&quot; -Configuration &quot;$(Configuration)&quot; -RepoRoot &quot;$(MSBuildProjectDirectory)&quot; $(_MyNotchDevSyncNoRelaunch) -Quiet"
+          ContinueOnError="true" IgnoreExitCode="true" />
+  </Target>
 </Project>

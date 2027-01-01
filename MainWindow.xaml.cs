@@ -97,6 +97,26 @@ public partial class MainWindow : Window
         _alarmAudio.MediaOpened += AlarmAudio_MediaOpened;
         _alarmAudio.MediaEnded += AlarmAudio_MediaEnded;
         _alarmAudio.MediaFailed += AlarmAudio_MediaFailed;
+        Notch.PreviewKeyUp += (_, e) =>
+        {
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            DinoGameHandleKeyUp(k);
+        };
+        // Auto-pause the game when the window loses activation (another app is focused).
+        Deactivated += (_, _) => OnDinoWindowDeactivated();
+    }
+
+    void DinoTick(object? sender, EventArgs e)
+    {
+        UpdateEyes();
+        UpdateBars();
+    }
+
+    // Game-loop tick: one per rendered frame (CompositionTarget.Rendering). The 60 ms HUD
+    // timer no longer drives the game, so the simulation never double-ticks per frame.
+    void DinoFrameTick(object? sender, EventArgs e)
+    {
+        UpdateDinoGame();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -107,6 +127,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        CompositionTarget.Rendering -= DinoFrameTick;
+        StopDinoWork();
         StopTranslateWork();
         StopAlarmAudio(closePlayer: true);
         StopClipVideoPlayback();
@@ -229,8 +251,8 @@ public partial class MainWindow : Window
             Top = SystemParameters.VirtualScreenTop;
         }
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4, Bar5 };
-        _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock, TabTranslate };
-        _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10, T11 };
+        _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock, TabTranslate, TabDino };
+        _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10, T11, T12 };
 
         InitializeNotes();
         InitializeTranslate();
@@ -283,9 +305,14 @@ public partial class MainWindow : Window
         UpdateLayoutToggleUi();
         ApplyWindowChromeOnce();
         StartupBtn.Content = IsStartup() ? "Startup: On" : "Startup: Off";
+        // The 60 Hz visual timer only drives the ambient HUD animations. The Dino loop runs on
+        // CompositionTarget.Rendering (one tick per frame) so the runner is smooth while the
+        // game tab is active; UpdateDinoGame only renders while the tab is visible.
         _fast = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
-        _fast.Tick += (_, _) => { UpdateEyes(); UpdateBars(); };
+        _fast.Tick += DinoTick;
         _fast.Start();
+        InitializeDino();
+        CompositionTarget.Rendering += DinoFrameTick;
         UpdateClock();
 
         _slow = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -615,7 +642,12 @@ public partial class MainWindow : Window
     void Expand(bool open)
     {
         if (IsDesktopMode) return; // the desktop window is always expanded
-        if (!open) StopClipVideoPlayback();
+        if (!open)
+        {
+            StopClipVideoPlayback();
+            // Closing/hiding the notch ends the Dino session: the next open lands on READY.
+            if (_cur == DinoTabIndex) ResetDinoToReady();
+        }
         _open = open;
         if (open) _statusKey = "";
         var dur = AnimationDuration;
@@ -1206,7 +1238,14 @@ public partial class MainWindow : Window
         if (sender is Button b && int.TryParse(b.Tag?.ToString(), out var i)) ShowTab(i);
     }
 
-    void DockTab_Click(object sender, RoutedEventArgs e) => Tab_Click(sender, e);
+    void DockTab_Click(object sender, RoutedEventArgs e)
+    {
+        Tab_Click(sender, e);
+        // The dock buttons take keyboard focus on click; when the Game tab opens, hand focus
+        // straight to the game surface so Space/Up/Enter/P work immediately without a click.
+        if (_cur == DinoTabIndex && _open && DinoGameSurface != null)
+            DinoGameSurface.Focus();
+    }
 
     void HeaderSnipping_Click(object sender, RoutedEventArgs e)
     {
@@ -1239,8 +1278,9 @@ public partial class MainWindow : Window
     void ShowTab(int i)
     {
         if (i != 1) StopClipVideoPlayback();
+        int previous = _cur;
         _cur = i;
-        string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock", "Translate" };
+        string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock", "Translate", "Dino Runner" };
         HeaderTitleText.Text = titles[i];
         HeaderTitleSeparator.Text = i == 2
             ? $" | {_notes.Count} {(_notes.Count == 1 ? "note" : "notes")}"
@@ -1267,6 +1307,19 @@ public partial class MainWindow : Window
         }
         if (i == 10) { BuildWorldClockRows(); UpdateWorldClockPage(); }
         if (i == 11) OnTranslateTabShown();
+        if (previous == DinoTabIndex && i != DinoTabIndex) OnDinoTabShown(false);
+        if (i == DinoTabIndex)
+        {
+            // Re-entering the tab always starts from the READY gate, even if the same tab was
+            // already current (e.g. re-shown after a hide or via the dock button).
+            OnDinoTabShown(true);
+            // Keep keyboard handling strictly in the game surface while the Game tab is active.
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (_cur == DinoTabIndex && _open && DinoGameSurface != null && !DinoGameSurface.IsKeyboardFocusWithin)
+                    DinoGameSurface.Focus();
+            }));
+        }
         if (i == 4)
         {
             _ = EnsureHolidaysLoaded();
@@ -1312,13 +1365,22 @@ public partial class MainWindow : Window
         LogFile("weather-cache.json", () => "present (weather cache)");
     }
 
-    void Pin_Click(object sender, RoutedEventArgs e)
+    void Pin_Click(object sender, RoutedEventArgs e) => SetPinned(!_pinned);
+
+    /// <summary>
+    /// Sets the top-bar Pin state and reflects it on the Pin button (tooltip, colour, background).
+    /// Used by the button and by the Dino runner, which auto-pins the notch while a run is live.
+    /// </summary>
+    void SetPinned(bool pinned)
     {
-        _pinned = !_pinned;
+        bool changed = _pinned != pinned;
+        _pinned = pinned;
         PinBtn.ToolTip = _pinned ? "Unpin notch" : "Pin notch";
         PinBtn.Foreground = _pinned ? Brushes.White : Br("#D4D4D8");
         PinBtn.Background = _pinned ? Br("#242630") : Brushes.Transparent;
-        if (!_pinned) Expand(false);
+        // The icon glyph gets the same accent so the active pinned state reads at a glance.
+        if (PinBtn.Content is TextBlock pinGlyph) pinGlyph.Foreground = _pinned ? Br("#FFFFFF") : Br("#D4D4D8");
+        if (changed && !_pinned) Expand(false);
     }
 
     // ---------- Eyes ----------
@@ -1865,4 +1927,9 @@ public partial class MainWindow : Window
     {
         ExitNotchApp();
     }
+
+    // =====================================================
+    // Dino runner tab hooks
+    // =====================================================
+    const int DinoTabIndex = 12;
 }

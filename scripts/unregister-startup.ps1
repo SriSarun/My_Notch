@@ -37,5 +37,19 @@ if (Test-Path -LiteralPath $startupShortcut) {
     Remove-Item -LiteralPath $startupShortcut -Force
     Write-SetupLog "Removed Startup folder shortcut: $startupShortcut"
 }
+$startupDir = [Environment]::GetFolderPath('Startup')
+if ($startupDir -and (Test-Path -LiteralPath $startupDir)) {
+    foreach ($lnk in @(Get-ChildItem -LiteralPath $startupDir -Filter 'MyNotch*.lnk' -ErrorAction SilentlyContinue)) {
+        try { Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop; Write-SetupLog "Removed Startup shortcut: $($lnk.FullName)" } catch { }
+    }
+}
+# Legacy HKCU Run value (some older builds wrote it) - clear it so logon has one launcher only.
+try {
+    $run = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MyNotch' -ErrorAction SilentlyContinue
+    if ($null -ne $run) {
+        Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MyNotch' -Force -ErrorAction SilentlyContinue
+        Write-SetupLog 'Removed legacy HKCU Run value: MyNotch'
+    }
+} catch { }
 
 Write-SetupLog 'MyNotch will no longer auto-start at logon.'

@@ -66,14 +66,21 @@ if (-not (Test-Path -LiteralPath $installDir)) {
 
 # Keep the wrapper next to the installed exe so the logon task does not depend on the repo folder.
 $wrapper = Join-Path $installDir 'start-mynotch.ps1'
-Copy-Item -LiteralPath $sourceWrapper -Destination $wrapper -Force
+if ((Resolve-Path -LiteralPath $sourceWrapper -ErrorAction SilentlyContinue).Path -ne (Resolve-Path -LiteralPath $wrapper -ErrorAction SilentlyContinue).Path) {
+    Copy-Item -LiteralPath $sourceWrapper -Destination $wrapper -Force
+}
 Write-SetupLog "Wrapper copied: $wrapper"
 
 # Also keep the (un)register scripts next to the exe so the in-app Startup toggle works.
 foreach ($name in @('register-startup.ps1', 'unregister-startup.ps1', 'start-mynotch.ps1')) {
     $src = Join-Path $scriptDir $name
+    $dst = Join-Path $installDir $name
     if (Test-Path -LiteralPath $src) {
-        Copy-Item -LiteralPath $src -Destination (Join-Path $installDir $name) -Force
+        $srcFull = (Resolve-Path -LiteralPath $src -ErrorAction SilentlyContinue).Path
+        $dstFull = (Resolve-Path -LiteralPath $dst -ErrorAction SilentlyContinue).Path
+        if ($srcFull -ne $dstFull) {
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
     }
 }
 Write-SetupLog "Exe path: $exePath (exists=$(Test-Path -LiteralPath $exePath))"
@@ -130,6 +137,7 @@ $registered = $folder.GetTask($TaskName)
 Write-SetupLog "Registered scheduled task '$TaskName' for user '$userId' (state=$($registered.State))."
 Write-SetupLog "Action:  $powershellExe $arguments"
 Write-SetupLog "Trigger: At log on (current user, interactive) -> waits 20 sec (Start-Sleep -Seconds 20)."
+Write-SetupLog "Task points at installed app: $exePath"
 Write-SetupLog "Log:     $logPath"
 Write-SetupLog 'Exit code: 0'
 
@@ -150,22 +158,38 @@ if (-not $NoShortcut) {
 }
 
 if ($IncludeStartupShortcut) {
-    # Startup folder (shell:startup). Points to the hidden wrapper with -NoDelay so the
-    # shortcut starts MyNotch immediately at logon (the wrapper itself is hidden).
-    $startupDir = [Environment]::GetFolderPath('Startup')
-    if (-not (Test-Path -LiteralPath $startupDir)) {
-        New-Item -ItemType Directory -Path $startupDir -Force | Out-Null
-    }
-    $shell = New-Object -ComObject WScript.Shell
-    $startupShortcut = Join-Path $startupDir 'MyNotch.lnk'
-    $sc = $shell.CreateShortcut($startupShortcut)
-    $sc.TargetPath = $powershellExe
-    $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$wrapper`" -NoDelay"
-    $sc.WorkingDirectory = $installDir
-    $sc.WindowStyle = 7   # Minimized (the wrapper is a console-less hidden PowerShell)
-    $sc.Description = 'MyNotch auto-start at logon'
-    $sc.Save()
-    Write-SetupLog "Startup folder shortcut: $startupShortcut"
+    # Legacy option (no longer used by publish/register): ONLY the scheduled task should launch
+    # at logon. A -NoDelay Startup shortcut races the 20s task and can start an old build.
+    Write-SetupLog 'Note: -IncludeStartupShortcut is deprecated; the scheduled task is the single logon launcher. Removing any Startup folder shortcut instead.'
 }
+
+# The scheduled task is the ONLY logon launcher: remove any stale Startup-folder shortcut
+# (which may use -NoDelay or point at an old exe) so logon never duplicates the launch.
+$startupDir = [Environment]::GetFolderPath('Startup')
+if ($startupDir -and (Test-Path -LiteralPath $startupDir)) {
+    foreach ($lnk in @(Get-ChildItem -LiteralPath $startupDir -Filter 'MyNotch*.lnk' -ErrorAction SilentlyContinue)) {
+        try {
+            Remove-Item -LiteralPath $lnk.FullName -Force -ErrorAction Stop
+            Write-SetupLog "Removed stale Startup folder shortcut: $($lnk.FullName)"
+        } catch {
+            Write-SetupLog "WARNING: could not remove Startup shortcut '$($lnk.FullName)': $($_.Exception.Message)"
+        }
+    }
+}
+
+# Log the installed exe path + build/version stamp right now (so startup.log records exactly
+# which binary the auto-start task will launch).
+$versionPath = Join-Path $installDir 'version.json'
+if (Test-Path -LiteralPath $versionPath) {
+    try {
+        $v = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
+        Write-SetupLog "Installed build stamp: version=$($v.version) builtUtc=$($v.builtUtc) exeSha256=$($v.exeSha256)"
+    } catch {
+        Write-SetupLog "Installed build stamp unreadable: $($_.Exception.Message)"
+    }
+} else {
+    Write-SetupLog 'Installed build stamp: version.json missing (run publish-mynotch.ps1).'
+}
+Write-SetupLog "Auto-start launches: $exePath"
 
 Write-Host "To remove later: powershell -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $scriptDir 'unregister-startup.ps1')`""

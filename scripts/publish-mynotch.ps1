@@ -160,7 +160,7 @@ $versionDoc | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $installDir '
 Write-PublishLog "Build stamp: version=$localVersion builtUtc=$($versionDoc.builtUtc) exeSha256=$exeSha"
 
 # Keep the startup scripts next to the published exe so the logon task never depends on the repo.
-foreach ($name in @('start-mynotch.ps1', 'register-startup.ps1', 'unregister-startup.ps1')) {
+foreach ($name in @('start-mynotch.ps1', 'register-startup.ps1', 'unregister-startup.ps1', 'dev-sync.ps1')) {
     $src = Join-Path $RepoRoot "scripts\$name"
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination (Join-Path $installDir $name) -Force
@@ -205,18 +205,19 @@ if (-not $SkipStartupSync) {
 
     $startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'MyNotch.lnk'
     if (Test-Path -LiteralPath $startupShortcut) {
-        $sc = $shell.CreateShortcut($startupShortcut)
-        if ($sc.Arguments -notlike "*$installDir*" -or $sc.TargetPath -like '*MyNotch.exe') {
-            Write-PublishLog "Startup shortcut points elsewhere ('$($sc.TargetPath) $($sc.Arguments)'); re-registering with -IncludeStartupShortcut."
-            $needsRegister = $true
+        # The Startup folder shortcut is never needed: it either uses -NoDelay (which fires
+        # immediately at logon and races/duplicates the 20-second scheduled task) or points at
+        # a stale binary. Remove it unconditionally so the task is the single logon launcher.
+        Write-PublishLog "Removing Startup folder shortcut '$startupShortcut' (duplicate/immediate logon path)."
+        try { Remove-Item -LiteralPath $startupShortcut -Force -ErrorAction Stop } catch {
+            Write-PublishLog "Could not remove Startup shortcut: $($_.Exception.Message)"
         }
+        $needsRegister = $true
     }
 
     if ($needsRegister -and (Test-Path -LiteralPath $regScript)) {
         $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $regArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $regScript)
-        if (Test-Path -LiteralPath $startupShortcut) { $regArgs += '-IncludeStartupShortcut' }
-        & $ps @regArgs
+        & $ps -NoProfile -ExecutionPolicy Bypass -File $regScript
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "register-startup.ps1 exited with code $LASTEXITCODE."
         }
@@ -236,9 +237,14 @@ if (-not $SkipStartupSync) {
     ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
 
     $duplicates = @()
+    # The repo's own build outputs (bin\/obj\) are compile artifacts, not logon launchers; skip them.
+    $repoBinPrefix = (Join-Path $RepoRoot 'bin').TrimEnd('\') + '\'
+    $repoObjPrefix = (Join-Path $RepoRoot 'obj').TrimEnd('\') + '\'
     foreach ($root in $searchRoots) {
         foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue)) {
             if ($f.PSIsContainer) { continue }
+            if ($f.FullName.StartsWith($repoBinPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($f.FullName.StartsWith($repoObjPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
             if ($f.Name -eq $exeName -and $f.FullName -ne $exePath) {
                 $duplicates += $f.FullName
             } elseif ($f.Extension -eq '.lnk' -and $f.BaseName -like 'MyNotch*') {
