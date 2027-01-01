@@ -8,6 +8,10 @@
     ".NETCoreApp,Version=v10.0": {
       "MyNotch/1.0.0": {
         "dependencies": {
+          "Microsoft.Web.WebView2": "1.0.4443.33",
+          "Microsoft.Web.WebView2.Core": "1.0.4443.33",
+          "Microsoft.Web.WebView2.WinForms": "1.0.4443.33",
+          "Microsoft.Web.WebView2.Wpf": "1.0.4443.33",
           "runtimepack.Microsoft.Windows.SDK.NET.Ref": "10.0.19041.57"
         },
         "runtime": {
@@ -25,6 +29,49 @@
             "fileVersion": "2.2.0.48161"
           }
         }
+      },
+      "Microsoft.Web.WebView2/1.0.4443.33": {
+        "runtimeTargets": {
+          "runtimes/win-arm64/native/WebView2Loader.dll": {
+            "rid": "win-arm64",
+            "assetType": "native",
+            "fileVersion": "1.0.4443.33"
+          },
+          "runtimes/win-x64/native/WebView2Loader.dll": {
+            "rid": "win-x64",
+            "assetType": "native",
+            "fileVersion": "1.0.4443.33"
+          },
+          "runtimes/win-x86/native/WebView2Loader.dll": {
+            "rid": "win-x86",
+            "assetType": "native",
+            "fileVersion": "1.0.4443.33"
+          }
+        }
+      },
+      "Microsoft.Web.WebView2.Core/1.0.4443.33": {
+        "runtime": {
+          "Microsoft.Web.WebView2.Core.dll": {
+            "assemblyVersion": "1.0.4443.33",
+            "fileVersion": "1.0.4443.33"
+          }
+        }
+      },
+      "Microsoft.Web.WebView2.WinForms/1.0.4443.33": {
+        "runtime": {
+          "Microsoft.Web.WebView2.WinForms.dll": {
+            "assemblyVersion": "1.0.4443.33",
+            "fileVersion": "1.0.4443.33"
+          }
+        }
+      },
+      "Microsoft.Web.WebView2.Wpf/1.0.4443.33": {
+        "runtime": {
+          "Microsoft.Web.WebView2.Wpf.dll": {
+            "assemblyVersion": "1.0.4443.33",
+            "fileVersion": "1.0.4443.33"
+          }
+        }
       }
     }
   },
@@ -36,6 +83,28 @@
     },
     "runtimepack.Microsoft.Windows.SDK.NET.Ref/10.0.19041.57": {
       "type": "runtimepack",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Microsoft.Web.WebView2/1.0.4443.33": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-LKfPP6uGcOK+Rq3FHw/fqtqcPvjT2/0xEQWf3TBwtSgK7mNoKxw72Lc9S+qcCzxMSoDcbkNemuMKpKhr1ZTUsA==",
+      "path": "microsoft.web.webview2/1.0.4443.33",
+      "hashPath": "microsoft.web.webview2.1.0.4443.33.nupkg.sha512"
+    },
+    "Microsoft.Web.WebView2.Core/1.0.4443.33": {
+      "type": "reference",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Microsoft.Web.WebView2.WinForms/1.0.4443.33": {
+      "type": "reference",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "Microsoft.Web.WebView2.Wpf/1.0.4443.33": {
+      "type": "reference",
       "serviceable": false,
       "sha512": ""
     }

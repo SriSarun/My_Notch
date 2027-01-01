@@ -88,6 +88,9 @@ function Stop-AllMyNotch {
 Stop-AllMyNotch
 
 $patterns = @('MyNotch.exe', 'MyNotch.dll', 'MyNotch.pdb', 'MyNotch.deps.json', 'MyNotch.runtimeconfig.json')
+foreach ($f in @(Get-ChildItem -LiteralPath $BuildDir -Filter 'Microsoft.Web.WebView2.*.dll' -ErrorAction SilentlyContinue)) {
+    $patterns += $f.Name
+}
 foreach ($f in @(Get-ChildItem -LiteralPath $BuildDir -Filter '*WIN-RE748GB57IT*' -ErrorAction SilentlyContinue)) {
     $patterns += $f.Name
 }
@@ -101,6 +104,13 @@ foreach ($name in $patterns) {
             try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop } catch { }
         }
     }
+}
+
+# Copy native runtime dependencies (e.g. WebView2Loader.dll) so AI Hub loads instantly.
+$runtimesSrc = Join-Path $BuildDir 'runtimes'
+$runtimesDst = Join-Path $installDir 'runtimes'
+if (Test-Path -LiteralPath $runtimesSrc) {
+    try { Copy-Item -LiteralPath $runtimesSrc -Destination $runtimesDst -Recurse -Force -ErrorAction Stop } catch { }
 }
 
 # 2) Stamp version.json (timestamp + git commit + exe sha256), used by StartupDiagnostics.

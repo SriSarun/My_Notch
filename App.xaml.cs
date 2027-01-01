@@ -68,6 +68,7 @@ public partial class App : Application
         };
 
         base.OnStartup(e);
+        CaptureExclusion.Initialize(Settings.Load().Invisible);
         ShowMainWindow(showRequested);
     }
 
@@ -86,7 +87,11 @@ public partial class App : Application
     internal void ReloadMainWindow()
     {
         MainWindow? old = _mainWindow;
+        // Release global hotkeys on the old window BEFORE the new window calls RegisterHotKey,
+        // otherwise switching Desktop <-> Notch triggers a false "Alt+Shift+Space busy" toast.
+        old?.UnregisterHotkeysForReload();
         ShowMainWindow();
+        CaptureExclusion.Reapply();
         if (old != null)
         {
             old.MarkClosingForReload();
@@ -115,6 +120,7 @@ public partial class App : Application
             }
         }
 
+        CaptureExclusion.Shutdown();
         base.OnExit(e);
     }
 }

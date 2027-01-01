@@ -17,6 +17,13 @@ public class CaptureWindow : Window
         Topmost = true;
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
+        IntPtr affinityHandle = IntPtr.Zero;
+        SourceInitialized += (_, _) =>
+        {
+            affinityHandle = new WindowInteropHelper(this).Handle;
+            CaptureExclusion.RegisterWindow(affinityHandle);
+        };
+        Closed += (_, _) => CaptureExclusion.UnregisterWindow(affinityHandle);
         Left = SystemParameters.VirtualScreenLeft;
         Top = SystemParameters.VirtualScreenTop;
         Width = SystemParameters.VirtualScreenWidth;

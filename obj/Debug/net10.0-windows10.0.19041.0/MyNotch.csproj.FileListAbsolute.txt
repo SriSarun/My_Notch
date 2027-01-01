@@ -63,3 +63,14 @@ C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\MyNotch.pdb
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\Microsoft.Windows.SDK.NET.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\verifybuild\WinRT.Runtime.dll
 C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\Debug\net10.0-windows10.0.19041.0\App.baml
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\Debug\net10.0-windows10.0.19041.0\MyNotch.csproj.AssemblyReference.cache
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\obj\Debug\net10.0-windows10.0.19041.0\MyNotch_Content.g.cs
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\runtimes\win-x86\native\WebView2Loader.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\runtimes\win-x64\native\WebView2Loader.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\runtimes\win-arm64\native\WebView2Loader.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\Microsoft.Web.WebView2.Core.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\Microsoft.Web.WebView2.WinForms.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\Microsoft.Web.WebView2.Wpf.dll
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\Microsoft.Web.WebView2.Core.xml
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\Microsoft.Web.WebView2.WinForms.xml
+C:\Users\Sri Sarun\OneDrive\Desktop\MyNotch\bin\Debug\net10.0-windows10.0.19041.0\Microsoft.Web.WebView2.Wpf.xml

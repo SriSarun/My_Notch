@@ -11,6 +11,14 @@ public partial class SettingsWindow : Window
 
     public SettingsWindow(Settings settings, Action<Settings> applySettings, Action resetPosition, Action exitApp, Func<Task<bool>> enableNotifications)
     {
+        ShowInTaskbar = false;
+        IntPtr affinityHandle = IntPtr.Zero;
+        SourceInitialized += (_, _) =>
+        {
+            affinityHandle = new WindowInteropHelper(this).Handle;
+            CaptureExclusion.RegisterWindow(affinityHandle);
+        };
+        Closed += (_, _) => CaptureExclusion.UnregisterWindow(affinityHandle);
         InitializeComponent();
         _applySettings = applySettings;
         _resetPosition = resetPosition;

@@ -172,6 +172,12 @@ public partial class MainWindow
             Notch.RenderTransform = new ScaleTransform(1, 1);
             Notch.Width = double.NaN;
             Notch.Height = double.NaN;
+            // Stretch the inner content pane edge-to-edge so Desktop mode fills the whole window.
+            Pane.Width = double.NaN;
+            Pane.Height = double.NaN;
+            Pane.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Pane.VerticalAlignment = VerticalAlignment.Stretch;
+            Pane.Margin = new Thickness(12, 10, 12, 8);
             Pane.IsHitTestVisible = true;
             Pane.Opacity = 1;
             SetVisible(StatusBar, false);
@@ -237,6 +243,7 @@ public partial class MainWindow
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
+        CaptureExclusion.Reapply();
         if (IsDesktopMode && !_suppressStateSave && WindowState == WindowState.Normal && sizeInfo.NewSize.Width > 0)
         {
             _st.DesktopWidth = Width;
@@ -351,6 +358,8 @@ public partial class MainWindow
         if (_trayMenu == null)
         {
             _trayMenu = new ContextMenu();
+            _trayMenu.Opened += StealthPopup_Opened;
+            _trayMenu.Closed += StealthPopup_Closed;
             _trayMenu.Items.Add(MakeTrayItem("Open MyNotch", ShowFromTray));
             _trayMenu.Items.Add(new Separator());
             _trayMenu.Items.Add(MakeTrayItem("Clock", () => OpenDockTab(10)));

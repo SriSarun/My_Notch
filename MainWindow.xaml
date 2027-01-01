@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="MyNotch" Width="760" Height="430" FontFamily="Segoe UI"
+        Icon="pack://application:,,,/Assets/mynotch.ico"
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize"
         Loaded="Window_Loaded">
@@ -28,6 +29,8 @@
 			<Setter Property="FontSize" Value="14"/>
 		</Style>
 		<Style TargetType="ToolTip">
+			<EventSetter Event="Opened" Handler="StealthPopup_Opened"/>
+			<EventSetter Event="Closed" Handler="StealthPopup_Closed"/>
 			<Setter Property="Foreground" Value="#E6E7EE"/>
 			<Setter Property="Background" Value="#1E2026"/>
 			<Setter Property="BorderBrush" Value="#2A2C34"/>
@@ -387,6 +390,7 @@
 								</ToggleButton.Template>
 							</ToggleButton>
 							<Popup x:Name="PART_Popup" Placement="Bottom"
+								   Opened="StealthPopup_Opened" Closed="StealthPopup_Closed"
 								   IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
 								   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
 								   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
@@ -433,6 +437,7 @@
 								</ToggleButton.Template>
 							</ToggleButton>
 							<Popup x:Name="PART_Popup" Placement="Bottom"
+								   Opened="StealthPopup_Opened" Closed="StealthPopup_Closed"
 								   IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
 								   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
 								   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
@@ -542,6 +547,7 @@
 								</TextBox.Template>
 							</TextBox>
 							<Popup x:Name="PART_Popup" Placement="Bottom"
+								   Opened="StealthPopup_Opened" Closed="StealthPopup_Closed"
 								   IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}"
 								   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
 								   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}">
@@ -653,7 +659,7 @@
 
 
 			<!-- Closed: banner / timer / download text -->
-			<StackPanel x:Name="StatusBar" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0"
+			<StackPanel x:Name="StatusBar" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="22,0"
 						Effect="{StaticResource ToastTextShadow}">
 				<TextBlock x:Name="StatusIcon" FontSize="16" Foreground="White" Margin="0,0,10,0" VerticalAlignment="Center"/>
 				<TextBlock x:Name="StatusTitle" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
@@ -705,6 +711,7 @@
 						<Button x:Name="LayoutToggleBtn" Content="&#xE7F4;" ToolTip="Switch to Desktop window mode" Style="{StaticResource HeaderBtn}" Click="LayoutToggle_Click"/>
 						<Button Content="&#xE7C3;" ToolTip="Open Snipping Tool" Style="{StaticResource HeaderBtn}" Click="HeaderSnipping_Click"/>
 						<Button Content="&#xE8D2;" ToolTip="Copy screen text (OCR)" Style="{StaticResource HeaderBtn}" Click="Ocr_Click"/>
+						<Button x:Name="ScreenShareBtn" Content="&#xE72E;" ToolTip="Hide from screenshots and screen sharing: Off" Style="{StaticResource HeaderBtn}" Click="Invis_Click"/>
 						<Button x:Name="PinBtn" ToolTip="Pin Notch" Style="{StaticResource HeaderBtn}" Click="Pin_Click">
 							<TextBlock Text="&#xE718;" FontFamily="Segoe MDL2 Assets" FontSize="16" RenderTransformOrigin="0.5,0.5">
 								<TextBlock.RenderTransform>
@@ -2046,6 +2053,50 @@
 						</Border>
 					</Grid>
 
+					<!-- AI HUB -->
+					<Grid x:Name="TabAi" Visibility="Collapsed">
+						<Border Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1"
+								CornerRadius="18" Padding="8,6,8,6" Margin="4,2,4,2">
+							<Grid>
+								<Grid.RowDefinitions>
+									<RowDefinition Height="Auto"/>
+									<RowDefinition Height="*"/>
+								</Grid.RowDefinitions>
+								<Grid Grid.Row="0" Margin="2,0,2,5">
+									<Grid.ColumnDefinitions>
+										<ColumnDefinition Width="*"/>
+										<ColumnDefinition Width="Auto"/>
+									</Grid.ColumnDefinitions>
+									<StackPanel VerticalAlignment="Center">
+										<TextBlock Text="AI HUB" Foreground="#FFFFFF" FontSize="12.5" FontWeight="SemiBold"/>
+										<TextBlock x:Name="AiNavigationStatus" Text="Ready · sign in once to chat inside MyNotch" Foreground="#8C8E9A" FontSize="10" TextTrimming="CharacterEllipsis"/>
+									</StackPanel>
+									<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+										<Button x:Name="AiGeminiBtn" Style="{StaticResource Pill}" Content="Gemini" Click="AiGemini_Click" Padding="8,3" Margin="0,0,3,0" FontSize="11"/>
+										<Button x:Name="AiChatGptBtn" Style="{StaticResource Pill}" Content="ChatGPT" Click="AiChatGpt_Click" Padding="8,3" Margin="0,0,3,0" FontSize="11"/>
+										<Button x:Name="AiCopilotBtn" Style="{StaticResource Pill}" Content="Copilot" Click="AiCopilot_Click" Padding="8,3" Margin="0,0,5,0" FontSize="11"/>
+										<Button Style="{StaticResource PillAction}" Content="−" ToolTip="Zoom out (down to 25%)" Click="AiZoomOut_Click" Padding="6,2" Margin="0,0,2,0" FontSize="11"/>
+										<Button x:Name="AiZoomResetBtn" Style="{StaticResource PillAction}" Content="70%" ToolTip="Reset zoom to 70%" Click="AiZoomReset_Click" Padding="5,2" Margin="0,0,2,0" FontSize="10"/>
+										<Button Style="{StaticResource PillAction}" Content="+" ToolTip="Zoom in" Click="AiZoomIn_Click" Padding="6,2" Margin="0,0,4,0" FontSize="11"/>
+										<Button x:Name="AiBackBtn" Style="{StaticResource HeaderBtn}" Content="&#xE72B;" ToolTip="Back" Click="AiBack_Click" IsEnabled="False" Width="24" Height="24" FontSize="13"/>
+										<Button x:Name="AiReloadBtn" Style="{StaticResource HeaderBtn}" Content="&#xE72C;" ToolTip="Reload" Click="AiReload_Click" Width="24" Height="24" FontSize="13"/>
+										<Button x:Name="AiOpenBrowserBtn" Style="{StaticResource PillAction}" Content="Browser" ToolTip="Open the selected provider in your default browser" Click="AiOpenBrowser_Click" Padding="7,3" Margin="2,0,0,0" FontSize="10.5"/>
+									</StackPanel>
+								</Grid>
+								<Border Grid.Row="1" Background="#0D0E11" BorderBrush="#1E2026" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+									<Grid x:Name="AiWebViewHost" ClipToBounds="True">
+										<StackPanel x:Name="AiFallbackPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+													MaxWidth="440" Margin="18">
+											<TextBlock x:Name="AiStatusText"
+													   Text="Loading Gemini inside MyNotch…"
+													   Foreground="#8C8E9A" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap"/>
+										</StackPanel>
+									</Grid>
+								</Border>
+							</Grid>
+						</Border>
+					</Grid>
+
 					<!-- SETTINGS (Also accessible via separate Settings Window) -->
 					<Grid x:Name="TabSettings" Visibility="Collapsed">
 						<Border Style="{StaticResource Card}">
@@ -2058,7 +2109,7 @@
 									<Button x:Name="StartupBtn" Style="{StaticResource Pill}" Content="Startup: Off" Click="Startup_Click"/>
 									<Button x:Name="DesktopModeBtn" Style="{StaticResource Pill}" Content="Layout: Notch overlay" Click="DesktopMode_Click"/>
 									<Button x:Name="TrayHintBtn" Style="{StaticResource Pill}" Content="Send to tray" Click="TrayHide_Click"/>
-									<Button x:Name="InvisBtn" Style="{StaticResource Pill}" Content="Hidden from screen share: Off" Click="Invis_Click"/>
+									<Button x:Name="InvisBtn" Style="{StaticResource Pill}" Content="Screen-share hide: Off" Click="Invis_Click"/>
 									<Button x:Name="AnimBtn" Style="{StaticResource Pill}" Content="Animations: On" Click="Anim_Click"/>
 									<Button x:Name="PeriodicPillBtn" Style="{StaticResource Pill}" Content="Time &amp; battery pill: On" Click="PeriodicPill_Click"/>
 									<Button x:Name="NotificationsBtn" Style="{StaticResource Pill}" Content="Enable Windows notifications" Click="Notifications_Click"/>
@@ -2121,6 +2172,7 @@
 								</Canvas>
 							</Viewbox>
 						</Button>
+						<Button x:Name="T13" Content="&#xE8F2;" ToolTip="AI Hub: Gemini, ChatGPT and Copilot" Style="{StaticResource DockBtn}" Tag="13" Click="DockTab_Click"/>
 					</StackPanel>
 				</Border>
 			</Grid>

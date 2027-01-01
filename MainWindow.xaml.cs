@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     HwndSource? _clipboardSource;
     IntPtr _clipboardWindowHandle;
     bool _clipboardListenerRegistered;
+    readonly Dictionary<FrameworkElement, IntPtr> _activePopupHandles = new();
+    IntPtr _captureAffinityHandle;
     ulong _pi, _pk, _pu;
     string? _bannerIcon, _bannerTitle, _bannerSub;
     DateTime _bannerUntil;
@@ -93,6 +95,7 @@ public partial class MainWindow : Window
     {
         _st = Settings.Load();
         InitializeComponent();
+        UpdateInvisibleControls();
         ApplyInitialWindowChrome();
         _alarmAudio.MediaOpened += AlarmAudio_MediaOpened;
         _alarmAudio.MediaEnded += AlarmAudio_MediaEnded;
@@ -122,7 +125,15 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        _captureAffinityHandle = new WindowInteropHelper(this).Handle;
+        CaptureExclusion.RegisterWindow(_captureAffinityHandle);
         AttachClipboardListener();
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        CaptureExclusion.Reapply();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -132,6 +143,8 @@ public partial class MainWindow : Window
         StopTranslateWork();
         StopAlarmAudio(closePlayer: true);
         StopClipVideoPlayback();
+        ShutdownAiHub();
+        CaptureExclusion.UnregisterWindow(_captureAffinityHandle);
         FlushNotesSave();
         FlushTranslateSave();
         DisposeTray();
@@ -220,6 +233,46 @@ public partial class MainWindow : Window
         _clipboardListenerRegistered = false;
     }
 
+    void StealthPopup_Opened(object? sender, EventArgs e)
+    {
+        if (sender is not FrameworkElement element) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => RegisterActivePopup(element)));
+    }
+
+    void StealthPopup_Closed(object? sender, EventArgs e)
+    {
+        if (sender is FrameworkElement element && _activePopupHandles.Remove(element, out IntPtr hwnd))
+            CaptureExclusion.UnregisterWindow(hwnd);
+    }
+
+    void RegisterActivePopup(FrameworkElement element)
+    {
+        Visual? visual;
+        if (element is System.Windows.Controls.Primitives.Popup popup)
+        {
+            if (!popup.IsOpen) return;
+            visual = popup.Child as Visual;
+        }
+        else if (element is ContextMenu contextMenu)
+        {
+            if (!contextMenu.IsOpen) return;
+            visual = contextMenu;
+        }
+        else if (element is ToolTip toolTip)
+        {
+            if (!toolTip.IsOpen) return;
+            visual = toolTip;
+        }
+        else return;
+
+        if (visual == null || PresentationSource.FromVisual(visual) is not HwndSource source) return;
+
+        if (_activePopupHandles.TryGetValue(element, out IntPtr oldHandle) && oldHandle != source.Handle)
+            CaptureExclusion.UnregisterWindow(oldHandle);
+        _activePopupHandles[element] = source.Handle;
+        CaptureExclusion.RegisterWindow(source.Handle);
+    }
+
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         // Record the launched exe path, build stamp and the persisted startup state so every
@@ -251,8 +304,8 @@ public partial class MainWindow : Window
             Top = SystemParameters.VirtualScreenTop;
         }
         _bars = new[] { Bar0, Bar1, Bar2, Bar3, Bar4, Bar5 };
-        _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock, TabTranslate, TabDino };
-        _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10, T11, T12 };
+        _tabs = new[] { TabHome, TabClip, TabNotes, TabFiles, TabTime, TabTools, TabInfo, TabSettings, TabSystem, TabUnits, TabClock, TabTranslate, TabDino, TabAi };
+        _tabBtns = new Button?[] { T0, T1, T2, T3, T4, T5, T6, null, T8, T9, T10, T11, T12, T13 };
 
         InitializeNotes();
         InitializeTranslate();
@@ -333,6 +386,14 @@ public partial class MainWindow : Window
     }
 
     // ---------- Hotkey (Alt+Space) ----------
+    internal void UnregisterHotkeysForReload()
+    {
+        var h = new WindowInteropHelper(this).Handle;
+        if (h == IntPtr.Zero) return;
+        for (int id = 1; id <= 4; id++)
+            UnregisterHotKey(h, id);
+    }
+
     void RegisterHotkey()
     {
         var h = new WindowInteropHelper(this).Handle;
@@ -627,7 +688,15 @@ public partial class MainWindow : Window
                 return Math.Max(_st.NotchWidth, _greetingWidth);
             if (len == 0 && _timeBatteryActive && _timeBatteryWidth > 0)
                 return Math.Max(_st.NotchWidth, _timeBatteryWidth);
-            return len == 0 ? _st.NotchWidth : Math.Clamp(92 + len * 7.8, _st.NotchWidth, 440);
+            if (len == 0) return _st.NotchWidth;
+
+            double estimated = 104 + len * 8.2;
+            if (StatusBar != null && StatusBar.Visibility == Visibility.Visible)
+            {
+                StatusBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                estimated = Math.Max(estimated, StatusBar.DesiredSize.Width + 56);
+            }
+            return Math.Clamp(estimated, _st.NotchWidth, 620);
         }
     }
 
@@ -1280,7 +1349,7 @@ public partial class MainWindow : Window
         if (i != 1) StopClipVideoPlayback();
         int previous = _cur;
         _cur = i;
-        string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock", "Translate", "Dino Runner" };
+        string[] titles = { "Home", "Clipboard", "Notes", "Files & Apps", "Focus & Time", "Tools", "Weather", "Quick Settings", "System", "Units", "Clock", "Translate", "Dino Runner", "AI Hub" };
         HeaderTitleText.Text = titles[i];
         HeaderTitleSeparator.Text = i == 2
             ? $" | {_notes.Count} {(_notes.Count == 1 ? "note" : "notes")}"
@@ -1320,6 +1389,7 @@ public partial class MainWindow : Window
                     DinoGameSurface.Focus();
             }));
         }
+        if (i == AiHubTabIndex) _ = EnsureAiHubInitializedAsync();
         if (i == 4)
         {
             _ = EnsureHolidaysLoaded();
@@ -1704,22 +1774,30 @@ public partial class MainWindow : Window
 
     bool ApplyInvisible()
     {
-        var h = new WindowInteropHelper(this).Handle;
         bool requested = _st.Invisible;
-        if (!SetWindowDisplayAffinity(h, requested ? 0x11u : 0u))
+        if (!CaptureExclusion.TrySetEnabled(requested, out int error))
         {
-            int error = Marshal.GetLastWin32Error();
             _st.Invisible = _appliedInvisible;
+            CaptureExclusion.TrySetEnabled(_appliedInvisible, out _);
             _st.Save();
-            InvisBtn.Content = "Screen share hide: " + (_st.Invisible ? "On" : "Off");
-            Trace.TraceError($"SetWindowDisplayAffinity failed with Win32 error {error}; reverted to {_st.Invisible}.");
+            UpdateInvisibleControls();
+            StartupDiagnostics.Log($"Screen-share hide toggle failed; Win32Error={error}. Reverted to {_st.Invisible}.");
             ShowBanner("Screen-share hiding failed", 6, $"Windows error {error}; setting reverted", "🛡");
             return false;
         }
 
         _appliedInvisible = requested;
-        InvisBtn.Content = "Screen share hide: " + (_st.Invisible ? "On" : "Off");
+        UpdateInvisibleControls();
         return true;
+    }
+
+    void UpdateInvisibleControls()
+    {
+        string state = _st.Invisible ? "On" : "Off";
+        InvisBtn.Content = "Screen-share hide: " + state;
+        ScreenShareBtn.ToolTip = "Hide from screenshots and screen sharing: " + state;
+        ScreenShareBtn.Foreground = _st.Invisible ? Br("#FBBF24") : Br("#D4D4D8");
+        ScreenShareBtn.Background = _st.Invisible ? Br("#3B321D") : Brushes.Transparent;
     }
 
     void ApplyEdgeLight()

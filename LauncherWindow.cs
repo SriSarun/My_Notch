@@ -19,6 +19,13 @@ public class LauncherWindow : Window
         Topmost = true;
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
+        IntPtr affinityHandle = IntPtr.Zero;
+        SourceInitialized += (_, _) =>
+        {
+            affinityHandle = new WindowInteropHelper(this).Handle;
+            CaptureExclusion.RegisterWindow(affinityHandle);
+        };
+        Closed += (_, _) => CaptureExclusion.UnregisterWindow(affinityHandle);
         SizeToContent = SizeToContent.Height;
         Width = 560;
         Left = (SystemParameters.PrimaryScreenWidth - Width) / 2;
